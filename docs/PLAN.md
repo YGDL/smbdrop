@@ -35,7 +35,7 @@ Three kinds of user shape the design; every use case below maps to at least one.
 
 ### Sending
 
-- Share one photo, a burst of 200 photos, or a 4 GB video from Gallery, Files, WhatsApp or any app.
+- Share one photo, a burst of 500 photos, or a 4 GB video from Gallery, Files, WhatsApp or any app.
 - Share text or a link (from a browser) and get it saved as a `.txt` or `.md` note.
 - Share to a pinned destination straight from the share sheet (Direct Share), skipping the picker.
 - Pick a different folder just this once, without changing the routing rules.
@@ -420,7 +420,7 @@ Testing against real servers early is the single biggest protection against the 
 
 ### Test scenarios
 
-- [ ] Upload 1 file, 200 photos, and a 4 GB video; verify sizes and hashes.
+- [ ] Upload 1 file, 500 photos, and a 4 GB video; verify sizes and hashes.
 - [ ] Turn Wi-Fi off mid-upload, reboot the phone mid-upload, kill the app mid-upload; all resume.
 - [ ] Wrong password, read-only share, full disk, server off, SMB1-only server.
 - [ ] File names with emoji, `:` `?`, 255-character names, deep paths.

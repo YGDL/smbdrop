@@ -166,7 +166,7 @@ interface TransferDao {
     @Query("SELECT * FROM TransferItem WHERE state IN ('QUEUED','ACTIVE','PAUSED','WAITING','FAILED') ORDER BY priority DESC, id")
     fun open(): Flow<List<TransferItem>>
     @Query("SELECT * FROM TransferItem WHERE state='DONE' ORDER BY id DESC LIMIT 60") fun recentDone(): Flow<List<TransferItem>>
-    @Query("SELECT * FROM TransferItem WHERE state='QUEUED' ORDER BY priority DESC, id LIMIT 200") suspend fun queued(): List<TransferItem>
+    @Query("SELECT * FROM TransferItem WHERE state='QUEUED' ORDER BY priority DESC, id LIMIT 500") suspend fun queued(): List<TransferItem>
     @Query("SELECT * FROM TransferItem WHERE id=:id") suspend fun get(id: Long): TransferItem?
     @Query("SELECT state FROM TransferItem WHERE id=:id") suspend fun stateOf(id: Long): String?
     @Insert suspend fun insert(t: TransferItem): Long

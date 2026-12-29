@@ -27,7 +27,7 @@ SMB Drop makes a home or office SMB share (Synology, TrueNAS, Windows, Linux/Sam
 <sub>Screenshots were taken against a throwaway demo server with made-up files; the system status bar is cropped out.</sub>
 
 ## Features
-- **Share from any app** — one photo, 200 photos or a 4 GB video; shared text and links become notes; warns when you send a file twice (skip / keep both / replace).
+- **Share from any app** — one photo, 500 photos or a 4 GB video; shared text and links become notes; warns when you send a file twice (skip / keep both / replace).
 - **Never fails silently** — every file goes into a visible, resumable queue: pause or resume per file, retries with back-off, and uploads continue from the saved offset after Wi-Fi loss, a reboot or an app kill. Clear messages for wrong passwords, full disks and offline servers.
 - **Routing rules and bookmarks** — route by file type, extension or source app with `{yyyy}/{MM}/{dd}` templates; bookmark folders and pick them in one tap from the share card.
 - **Automatic backup** — camera, screenshots or any folder; Wi-Fi only, charging only, chosen networks, minimum battery, and a custom time window on chosen days. Never uploads the same file twice, and can free up phone space once files are verified on the server.

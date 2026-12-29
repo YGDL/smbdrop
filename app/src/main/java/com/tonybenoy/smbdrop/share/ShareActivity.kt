@@ -37,8 +37,12 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import java.io.File
 
+/** Maximum number of files accepted in a single share / upload. */
+private const val MAX_FILES_PER_UPLOAD = 500
+
 class ShareActivity : ComponentActivity() {
     private lateinit var app: App
+    private var skippedByLimit = 0
 
     @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -73,7 +77,9 @@ class ShareActivity : ComponentActivity() {
                 else i.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM) ?: arrayListOf()
             else -> listOfNotNull(if (Build.VERSION.SDK_INT >= 33) i.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java) else i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))
         }
-        uris.forEach { out += Enqueue.describe(this, it, i.type) }
+        val accepted = uris.take(MAX_FILES_PER_UPLOAD)
+        skippedByLimit = (uris.size - accepted.size).coerceAtLeast(0)
+        accepted.forEach { out += Enqueue.describe(this, it, i.type) }
         val text = i.getStringExtra(Intent.EXTRA_TEXT)
         if (uris.isEmpty() && !text.isNullOrBlank()) {
             // Shared text or link becomes a note.
@@ -139,6 +145,11 @@ class ShareActivity : ComponentActivity() {
                     Text(files.take(3).joinToString(", ") { it.name } + if (files.size > 3) " …" else "", style = MaterialTheme.typography.bodyMedium, maxLines = 2)
                     preparing?.let { Text(trf("Preparing %1\$s…", it), color = MaterialTheme.colorScheme.primary); LinearProgressIndicator(Modifier.fillMaxWidth()) }
                     failedMsg?.let { StatusCard(tr("Not sent"), it, danger()) }
+                    if (skippedByLimit > 0) StatusCard(
+                        trf("Only the first %1\$d files can be sent at once", MAX_FILES_PER_UPLOAD),
+                        trf("%1\$d more files were not included — send them in a second batch.", skippedByLimit),
+                        warning()
+                    )
                     if (dests.isEmpty()) {
                         StatusCard(tr("No server yet"), tr("Open SMB Drop and add a destination first."), warning(), tr("Open SMB Drop")) { startActivity(Intent(this@ShareActivity, MainActivity::class.java)); close() }
                     } else {

@@ -1,7 +1,7 @@
 SMB Drop hace que tu recurso SMB de casa u oficina (Synology, TrueNAS, Windows, Linux/Samba) parezca parte de tu teléfono. Sin nube, sin cuentas, sin anuncios, sin rastreo: tus archivos van solo a tu propio servidor.
 
 <b>Envía desde cualquier app</b>
-Toca Compartir en Galería, Archivos, WhatsApp o un navegador y elige SMB Drop. Una foto, 200 fotos o un vídeo de 4 GB. Textos y enlaces se guardan como notas. ¿Ya enviaste el archivo? Te avisamos.
+Toca Compartir en Galería, Archivos, WhatsApp o un navegador y elige SMB Drop. Una foto, 500 fotos o un vídeo de 4 GB. Textos y enlaces se guardan como notas. ¿Ya enviaste el archivo? Te avisamos.
 
 <b>Nunca falla en silencio</b>
 Cada archivo entra en una cola visible y reanudable. Si se cae el Wi-Fi, las subidas se pausan y continúan donde se quedaron.

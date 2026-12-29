@@ -13,7 +13,7 @@ Generated from `fastlane/metadata/android/*` (the single source of truth, also u
 SMB Drop makes your home or office SMB share (Synology, TrueNAS, Windows, Linux/Samba) feel like part of your phone. No cloud, no accounts, no ads, no tracking — your files go only to your own server.
 
 Send from any app
-Tap Share in Gallery, Files, WhatsApp or a browser and pick SMB Drop. Send one photo, 200 photos or a 4 GB video. Shared text and links are saved as notes. Already sent a file? You are warned first.
+Tap Share in Gallery, Files, WhatsApp or a browser and pick SMB Drop. Send one photo, 500 photos or a 4 GB video. Shared text and links are saved as notes. Already sent a file? You are warned first.
 
 Never fails silently
 Every file goes into a visible, resumable queue. If Wi-Fi drops, uploads pause and continue where they stopped. Clear messages explain wrong passwords, full disks or a sleeping server.
@@ -41,7 +41,7 @@ Available in English, Español, Deutsch, Français and हिन्दी.
 SMB Drop hace que tu recurso SMB de casa u oficina (Synology, TrueNAS, Windows, Linux/Samba) parezca parte de tu teléfono. Sin nube, sin cuentas, sin anuncios, sin rastreo: tus archivos van solo a tu propio servidor.
 
 Envía desde cualquier app
-Toca Compartir en Galería, Archivos, WhatsApp o un navegador y elige SMB Drop. Una foto, 200 fotos o un vídeo de 4 GB. Textos y enlaces se guardan como notas. ¿Ya enviaste el archivo? Te avisamos.
+Toca Compartir en Galería, Archivos, WhatsApp o un navegador y elige SMB Drop. Una foto, 500 fotos o un vídeo de 4 GB. Textos y enlaces se guardan como notas. ¿Ya enviaste el archivo? Te avisamos.
 
 Nunca falla en silencio
 Cada archivo entra en una cola visible y reanudable. Si se cae el Wi-Fi, las subidas se pausan y continúan donde se quedaron.
@@ -67,7 +67,7 @@ Contraseñas cifradas con el Android Keystore, bloqueo opcional con huella, solo
 SMB Drop lässt deine SMB-Freigabe zu Hause oder im Büro (Synology, TrueNAS, Windows, Linux/Samba) wie einen Teil deines Handys wirken. Keine Cloud, keine Konten, keine Werbung, kein Tracking – deine Dateien gehen nur an deinen eigenen Server.
 
 Aus jeder App senden
-Tippe in Galerie, Dateien, WhatsApp oder Browser auf Teilen und wähle SMB Drop. Ein Foto, 200 Fotos oder ein 4-GB-Video. Geteilter Text und Links werden als Notiz gespeichert. Datei schon gesendet? Du wirst gewarnt.
+Tippe in Galerie, Dateien, WhatsApp oder Browser auf Teilen und wähle SMB Drop. Ein Foto, 500 Fotos oder ein 4-GB-Video. Geteilter Text und Links werden als Notiz gespeichert. Datei schon gesendet? Du wirst gewarnt.
 
 Scheitert nie unbemerkt
 Jede Datei landet in einer sichtbaren, fortsetzbaren Warteschlange. Bricht das WLAN ab, pausieren Uploads und machen dort weiter, wo sie aufgehört haben.
@@ -93,7 +93,7 @@ Passwörter mit dem Android Keystore verschlüsselt, optionale Fingerabdrucksper
 SMB Drop fait de votre partage SMB à la maison ou au bureau (Synology, TrueNAS, Windows, Linux/Samba) une extension de votre téléphone. Pas de cloud, pas de compte, pas de pub, pas de suivi : vos fichiers vont uniquement vers votre propre serveur.
 
 Envoyez depuis n'importe quelle appli
-Touchez Partager dans Galerie, Fichiers, WhatsApp ou un navigateur et choisissez SMB Drop. Une photo, 200 photos ou une vidéo de 4 Go. Textes et liens deviennent des notes. Fichier déjà envoyé ? Vous êtes prévenu.
+Touchez Partager dans Galerie, Fichiers, WhatsApp ou un navigateur et choisissez SMB Drop. Une photo, 500 photos ou une vidéo de 4 Go. Textes et liens deviennent des notes. Fichier déjà envoyé ? Vous êtes prévenu.
 
 N'échoue jamais en silence
 Chaque fichier entre dans une file visible et reprenable. Si le Wi-Fi coupe, les envois se mettent en pause et reprennent là où ils se sont arrêtés.
@@ -119,7 +119,7 @@ Mots de passe chiffrés avec l'Android Keystore, verrouillage par empreinte opti
 SMB Drop आपके घर या दफ़्तर के SMB शेयर (Synology, TrueNAS, Windows, Linux/Samba) को आपके फ़ोन का हिस्सा बना देता है। कोई क्लाउड नहीं, कोई खाता नहीं, कोई विज्ञापन नहीं, कोई ट्रैकिंग नहीं — आपकी फ़ाइलें केवल आपके अपने सर्वर पर जाती हैं।
 
 किसी भी ऐप से भेजें
-गैलरी, फ़ाइलें, WhatsApp या ब्राउज़र में शेयर दबाएँ और SMB Drop चुनें। एक फ़ोटो, 200 फ़ोटो या 4 GB का वीडियो। साझा टेक्स्ट और लिंक नोट के रूप में सहेजे जाते हैं।
+गैलरी, फ़ाइलें, WhatsApp या ब्राउज़र में शेयर दबाएँ और SMB Drop चुनें। एक फ़ोटो, 500 फ़ोटो या 4 GB का वीडियो। साझा टेक्स्ट और लिंक नोट के रूप में सहेजे जाते हैं।
 
 कभी चुपचाप विफल नहीं
 हर फ़ाइल दिखने वाली, फिर शुरू हो सकने वाली कतार में जाती है। Wi-Fi जाने पर अपलोड रुकते हैं और वहीं से जारी रहते हैं।
