@@ -135,12 +135,25 @@ class SmbConn(val dest: Destination) : AutoCloseable {
         }
     } catch (e: Exception) { throw e.toSmbError() }
 
-    fun setModified(path: String, millis: Long) = runCatching {
-        val d = disk(); val p = full(path)
-        val attrs = d.getFileInformation(p).basicInformation.fileAttributes
-        val ft = com.hierynomus.msdtyp.FileTime.ofEpochMillis(millis)
-        val skip = com.hierynomus.msfscc.fileinformation.FileBasicInformation.DONT_SET
-        d.setFileInformation(p, com.hierynomus.msfscc.fileinformation.FileBasicInformation(ft, skip, ft, skip, attrs))
+    fun getModified(path: String): Long = try {
+        disk().getFileInformation(full(path)).basicInformation.lastWriteTime.toEpochMillis()
+    } catch (e: Exception) { throw e.toSmbError() }
+
+    /** Set only the last-write time; 0 / -1 tell SMB servers to leave all other fields untouched. */
+    fun setModified(path: String, millis: Long): Boolean {
+        if (millis !in 946684800000L..4102444800000L) return false   // 2000..2100; ignore bogus/overflowed times
+        return runCatching {
+            val d = disk(); val p = full(path)
+            val ft = com.hierynomus.msdtyp.FileTime.ofEpochMillis(millis)
+            val skip = com.hierynomus.msfscc.fileinformation.FileBasicInformation.DONT_SET
+            val keep = com.hierynomus.msfscc.fileinformation.FileBasicInformation.DONT_UPDATE
+            d.setFileInformation(p, com.hierynomus.msfscc.fileinformation.FileBasicInformation(skip, skip, ft, keep, 0))
+            val back = d.getFileInformation(p).basicInformation.lastWriteTime.toEpochMillis()
+            if (kotlin.math.abs(back - millis) > 120_000) {
+                android.util.Log.w("SmbDrop", "setModified did not stick for $p: wanted $millis, got $back")
+                false
+            } else true
+        }.onFailure { android.util.Log.w("SmbDrop", "setModified failed for $path", it) }.getOrDefault(false)
     }
 
     fun exists(path: String): Boolean = try { disk().let { it.fileExists(full(path)) || it.folderExists(full(path)) } } catch (e: Exception) { throw e.toSmbError() }

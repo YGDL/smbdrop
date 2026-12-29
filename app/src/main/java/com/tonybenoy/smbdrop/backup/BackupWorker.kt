@@ -15,6 +15,7 @@ import com.tonybenoy.smbdrop.App
 import com.tonybenoy.smbdrop.data.*
 import com.tonybenoy.smbdrop.routing.*
 import com.tonybenoy.smbdrop.transfer.Conditions
+import com.tonybenoy.smbdrop.transfer.Dates
 import com.tonybenoy.smbdrop.transfer.Scheduler
 
 class BackupWorker(private val ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
@@ -53,8 +54,12 @@ class BackupWorker(private val ctx: Context, params: WorkerParameters) : Corouti
                 ctx.contentResolver.query(coll, proj, sel, arrayOf(rel[0], src.onlyNewFrom.toString()), "${MediaStore.MediaColumns.DATE_ADDED} ASC")?.use { c ->
                     while (c.moveToNext()) {
                         val id = c.getLong(0)
+                        // DATE_TAKEN is already in milliseconds; DATE_ADDED is in seconds.
+                        val taken = Dates.sane(c.getLong(4))
+                        val added = Dates.sane(c.getLong(5) * 1000)
+                        val mod = if (taken > 0) taken else if (added > 0) added else Dates.fromFileName(c.getString(1) ?: "")
                         out += Candidate(ContentUris.withAppendedId(coll, id), "media:${if (isVideo) "v" else "i"}$id", c.getString(1) ?: "file",
-                            c.getLong(2), c.getString(3), c.getLong(4) * 1000, mediaRelDir(c.getString(6), src.type))
+                            c.getLong(2), c.getString(3), mod, mediaRelDir(c.getString(6), src.type))
                     }
                 }
             }

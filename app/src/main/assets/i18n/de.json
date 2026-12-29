@@ -382,5 +382,11 @@
   "Folders": "Ordner",
   "Recent searches": "Letzte Suchen",
   "Ascending ↑": "Aufsteigend ↑",
-  "Descending ↓": "Absteigend ↓"
+  "Descending ↓": "Absteigend ↓",
+  "Select all": "Alle auswählen",
+  "Cancel selection": "Auswahl aufheben",
+  "Fix dates": "Datumsangaben korrigieren",
+  "Fix dates in this folder": "Datumsangaben in diesem Ordner korrigieren",
+  "Fixed %1$d dates": "%1$d Datumsangaben korrigiert",
+  "No dates to fix": "Keine Datumsangaben zu korrigieren"
 }

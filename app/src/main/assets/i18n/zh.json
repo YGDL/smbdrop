@@ -382,5 +382,11 @@
   "Folders": "文件夹",
   "Recent searches": "最近搜索",
   "Ascending ↑": "升序 ↑",
-  "Descending ↓": "降序 ↓"
+  "Descending ↓": "降序 ↓",
+  "Select all": "全选",
+  "Cancel selection": "取消选择",
+  "Fix dates": "修正日期",
+  "Fix dates in this folder": "修正此文件夹日期",
+  "Fixed %1$d dates": "已修正 %1$d 个文件的日期",
+  "No dates to fix": "没有需要修正的日期"
 }

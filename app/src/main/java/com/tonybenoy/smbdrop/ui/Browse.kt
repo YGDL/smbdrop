@@ -12,7 +12,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -21,8 +23,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -32,6 +39,7 @@ import com.tonybenoy.smbdrop.provider.Thumbs
 import com.tonybenoy.smbdrop.routing.Names
 import com.tonybenoy.smbdrop.smb.RemoteEntry
 import com.tonybenoy.smbdrop.smb.toSmbError
+import com.tonybenoy.smbdrop.transfer.Dates
 import com.tonybenoy.smbdrop.transfer.Enqueue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -198,6 +206,60 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
         })
     val isFav = favs.any { it.destinationId == d.id && it.path == path }
 
+    // Drag-to-select across rows: anchor = index where the gesture began, base = selection before dragging.
+    var dragAnchor by remember { mutableIntStateOf(-1) }
+    var dragActive by remember { mutableStateOf(false) }
+    var dragBase by remember { mutableStateOf(emptySet<String>()) }
+    val touchSlop = LocalViewConfiguration.current.touchSlop
+    fun selectRange(to: Int) {
+        if (dragAnchor < 0) return
+        val a = minOf(dragAnchor, to); val b = minOf(maxOf(dragAnchor, to), shown.size - 1)
+        if (b < a) return
+        selected = dragBase + shown.subList(a, b + 1).map { it.path }
+    }
+    fun Modifier.dragSelect(index: Int): Modifier = pointerInput(shown.size, touchSlop) {
+        var down = Offset.Zero
+        awaitPointerEventScope {
+            while (true) {
+                val ev = awaitPointerEvent(PointerEventPass.Initial)
+                val ch = ev.changes.firstOrNull() ?: continue
+                when (ev.type) {
+                    PointerEventType.Press -> {
+                        down = ch.position
+                        if (selected.isNotEmpty()) { dragAnchor = index; dragBase = selected }
+                    }
+                    PointerEventType.Move -> {
+                        if (dragAnchor >= 0 && !dragActive && (ch.position - down).getDistance() > touchSlop) dragActive = true
+                        if (dragActive && dragAnchor >= 0) selectRange(index)
+                    }
+                    PointerEventType.Enter -> { if (dragActive && dragAnchor >= 0) selectRange(index) }
+                    else -> if (ev.type == PointerEventType.Release || !ch.pressed) {
+                        dragAnchor = -1; dragActive = false; dragBase = emptySet()
+                    }
+                }
+            }
+        }
+    }
+    fun fixDates(paths: List<String>, onlyMismatched: Boolean) {
+        selected = emptySet()
+        scope.launch {
+            val fixed = withContext(Dispatchers.IO) {
+                var n = 0
+                runCatching { vm.app.pool.use(d) { c ->
+                    for (p in paths) {
+                        val want = Dates.fromFileName(p.substringAfterLast('/'))
+                        if (want <= 0L) continue
+                        if (onlyMismatched && kotlin.math.abs(c.getModified(p) - want) < 86_400_000L) continue
+                        if (c.setModified(p, want)) n++
+                    }
+                } }
+                n
+            }
+            snack.showSnackbar(if (fixed == 0) tr("No dates to fix") else trf("Fixed %1\$d dates", fixed))
+            reload++
+        }
+    }
+
     suspend fun offerUndo(msg: String, moved: List<Triple<String, String, Boolean>>) {
         val r = withTimeoutOrNull(6000) { snack.showSnackbar(msg, tr("Undo"), duration = SnackbarDuration.Indefinite) }
         if (r == SnackbarResult.ActionPerformed) {
@@ -265,13 +327,16 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
                             HorizontalDivider()
                             DropdownMenuItem({ Text(if (grid) tr("List") else tr("Grid")) }, { grid = !grid; menu = false })
                             DropdownMenuItem({ Text(tr("New folder")) }, { text = ""; dialog = "mkdir"; menu = false })
+                            DropdownMenuItem({ Text(tr("Fix dates in this folder")) }, { menu = false
+                                fixDates(shown.take(500).filter { !it.isDir }.map { it.path }, onlyMismatched = true) })
                         }
                     }
                 }
                 if (searching) OutlinedTextField(query, { query = it }, singleLine = true, placeholder = { Text(tr("Search this folder")) }, modifier = Modifier.fillMaxWidth())
-                if (selected.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton({ selected = emptySet() }) { Icon(Icons.Filled.Close, tr("Clear")) }
-                    Text(trf("%1\$d selected", selected.size), fontWeight = FontWeight.Medium)
+                if (selected.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton({ selected = emptySet() }) { Icon(Icons.Filled.Close, null, Modifier.size(18.dp)); Spacer(Modifier.width(4.dp)); Text(tr("Cancel selection")) }
+                    Text(trf("%1\$d selected", selected.size), Modifier.weight(1f), fontWeight = FontWeight.Medium)
+                    TextButton({ selected = shown.map { it.path }.toSet() }) { Text(tr("Select all")) }
                 }
             }
             if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -304,26 +369,33 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
                     }
                 }
             }
-            if (grid) LazyVerticalGrid(GridCells.Adaptive(110.dp), contentPadding = PaddingValues(12.dp, 8.dp, 12.dp, 96.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                gridItems(shown, key = { it.path }) { e ->
+            if (grid) LazyVerticalGrid(GridCells.Adaptive(110.dp), contentPadding = PaddingValues(12.dp, 8.dp, 12.dp, 96.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), userScrollEnabled = !dragActive) {
+                gridItemsIndexed(shown, key = { _, it -> it.path }) { idx, e ->
                     val sel = e.path in selected
-                    Column(Modifier.clip(Shapes28).background(if (sel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer)
-                        .combinedClickable(onClick = { click(e) }, onLongClick = { selected = selected + e.path }).padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(Modifier.dragSelect(idx).clip(Shapes28).background(if (sel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer)
+                        .combinedClickable(onClick = { click(e) }, onLongClick = {
+                            if (selected.isEmpty()) { dragAnchor = idx; dragBase = emptySet() }
+                            selected = selected + e.path
+                        }).padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Box(Modifier.size(90.dp).clip(RoundedCornerShapeSmall), contentAlignment = Alignment.Center) { FileThumb(vm, d, e, 90) }
                         Text(e.name, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
                     }
                 }
-            } else LazyColumn(contentPadding = PaddingValues(bottom = 96.dp)) {
-                items(shown, key = { it.path }) { e ->
+            } else LazyColumn(contentPadding = PaddingValues(bottom = 96.dp), userScrollEnabled = !dragActive) {
+                itemsIndexed(shown, key = { _, it -> it.path }) { idx, e ->
                     val sel = e.path in selected
-                    Row(Modifier.animateItem().fillMaxWidth().background(if (sel) MaterialTheme.colorScheme.primaryContainer else androidx.compose.ui.graphics.Color.Transparent)
-                        .combinedClickable(onClick = { click(e) }, onLongClick = { selected = selected + e.path }).padding(horizontal = 16.dp, vertical = 8.dp).heightIn(min = 56.dp),
+                    Row(Modifier.animateItem().dragSelect(idx).fillMaxWidth().background(if (sel) MaterialTheme.colorScheme.primaryContainer else androidx.compose.ui.graphics.Color.Transparent)
+                        .combinedClickable(onClick = { click(e) }, onLongClick = {
+                            if (selected.isEmpty()) { dragAnchor = idx; dragBase = emptySet() }
+                            selected = selected + e.path
+                        }).padding(horizontal = 16.dp, vertical = 8.dp).heightIn(min = 56.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Box(Modifier.size(44.dp).clip(RoundedCornerShapeSmall), contentAlignment = Alignment.Center) { FileThumb(vm, d, e, 44) }
                         Column(Modifier.weight(1f)) {
                             Text(e.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(if (e.isDir) tr("Folder") else "${fmtBytes(e.size)} · ${java.text.DateFormat.getDateInstance().format(java.util.Date(e.modified))}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
+                        if (sel) Icon(Icons.Filled.CheckCircle, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
                     }
                 }
             }
@@ -344,6 +416,7 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
                     IconButton({ moreMenu = true }) { Icon(Icons.Filled.MoreVert, tr("More")) }
                     DropdownMenu(moreMenu, { moreMenu = false }) {
                         if (selected.size == 1) DropdownMenuItem({ Text(tr("Rename")) }, { moreMenu = false; text = entries.first { it.path == selected.first() }.name; dialog = "rename" })
+                        DropdownMenuItem({ Text(tr("Fix dates")) }, { moreMenu = false; fixDates(selected.toList(), onlyMismatched = false) })
                         DropdownMenuItem({ Text(tr("Move")) }, { moreMenu = false; movePick = true })
                         DropdownMenuItem({ Text(tr("Copy to…")) }, { moreMenu = false; copyStep = "dest" })
                         DropdownMenuItem({ Text(tr("Keep offline")) }, { moreMenu = false

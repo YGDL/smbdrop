@@ -1,0 +1,1 @@
+Fixed photo dates: backup no longer overflows MediaStore DATE_TAKEN, shared files now fall back to EXIF or filename dates, and original timestamps are written to the server on upload. Browse now supports drag-to-select across files, Select all / Cancel selection buttons, and a Fix dates action to repair files already on the server.

@@ -10,6 +10,7 @@ build/
 .kotlin/
 *.apk
 *.aab
+dist/
 store/mapping.txt
 
 # IDE / OS

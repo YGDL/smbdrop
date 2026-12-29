@@ -382,5 +382,11 @@
   "Folders": "Carpetas",
   "Recent searches": "Búsquedas recientes",
   "Ascending ↑": "Ascendente ↑",
-  "Descending ↓": "Descendente ↓"
+  "Descending ↓": "Descendente ↓",
+  "Select all": "Seleccionar todo",
+  "Cancel selection": "Cancelar selección",
+  "Fix dates": "Corregir fechas",
+  "Fix dates in this folder": "Corregir fechas en esta carpeta",
+  "Fixed %1$d dates": "%1$d fechas corregidas",
+  "No dates to fix": "No hay fechas que corregir"
 }

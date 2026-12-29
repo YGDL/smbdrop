@@ -320,6 +320,7 @@ class TransferWorker(private val ctx: Context, params: WorkerParameters) : Corou
                 if (item.conflict == "REPLACE" && dc.fileExists(finalPath)) dc.delete(finalPath, false)
                 dc.renameOpen(out, finalPath, item.conflict == "REPLACE")
             }
+            runCatching { val srcMod = sc.getModified(spath); if (srcMod > 0) dc.setModified(finalPath, srcMod) }
         }
         dao.update((dao.get(item.id) ?: item).copy(state = TState.DONE, bytesDone = offset, size = offset, error = null, targetPath = finalPath, speed = 0))
         done++
