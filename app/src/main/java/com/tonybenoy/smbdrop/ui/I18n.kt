@@ -9,7 +9,7 @@ import java.util.Locale
 
 /** Lightweight runtime translations: English source strings are the keys; tables live in assets/i18n/<lang>.json. */
 object I18n {
-    val languages = listOf("system" to "System default", "en" to "English", "es" to "Español", "de" to "Deutsch", "fr" to "Français", "hi" to "हिन्दी")
+    val languages = listOf("system" to "System default", "en" to "English", "es" to "Español", "de" to "Deutsch", "fr" to "Français", "hi" to "हिन्दी", "zh" to "简体中文")
     /** "system" or a language code. Compose-observable, so changing it recomposes every screen. */
     var lang by mutableStateOf("system")
     private val tables = HashMap<String, Map<String, String>>()

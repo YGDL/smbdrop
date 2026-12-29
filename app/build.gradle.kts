@@ -17,9 +17,9 @@ android {
         applicationId = "com.tonybenoy.smbdrop"
         minSdk = 26
         targetSdk = 36
-        versionCode = 6
-        versionName = "1.0.5"
-        resourceConfigurations += listOf("en", "es", "de", "fr", "hi")
+        versionCode = 7
+        versionName = "1.0.6"
+        resourceConfigurations += listOf("en", "es", "de", "fr", "hi", "zh")
     }
     signingConfigs {
         if (keystoreProps.containsKey("storeFile")) create("release") {

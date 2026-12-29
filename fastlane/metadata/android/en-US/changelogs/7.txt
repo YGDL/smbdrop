@@ -1,0 +1,1 @@
+Raise the single-upload limit from 200 to 500 files. Browse now has an ascending/descending sort toggle for name, date and size. Backed-up photos keep their original capture/modified timestamps on the server. Added Simplified Chinese (简体中文) as a selectable language with full UI translations.
