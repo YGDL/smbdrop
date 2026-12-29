@@ -2,6 +2,7 @@ package com.tonybenoy.smbdrop.transfer
 
 import android.content.Context
 import android.net.Uri
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import com.tonybenoy.smbdrop.App
 import com.tonybenoy.smbdrop.data.TState
@@ -47,16 +48,27 @@ object Enqueue {
         }
 
     fun describe(c: Context, uri: Uri, mimeHint: String? = null): SourceFile {
-        var name: String? = null; var size = -1L
+        var name: String? = null; var size = -1L; var modified = 0L
         runCatching {
             c.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use {
                 if (it.moveToFirst()) { name = it.getString(0); size = if (it.isNull(1)) -1 else it.getLong(1) }
             }
         }
+        runCatching {
+            c.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.DATE_TAKEN, MediaStore.MediaColumns.DATE_MODIFIED), null, null, null)?.use {
+                if (it.moveToFirst()) {
+                    val taken = if (it.isNull(0)) 0L else it.getLong(0)
+                    val mod = if (it.isNull(1)) 0L else it.getLong(1) * 1000
+                    modified = if (taken > 0) taken else mod
+                }
+            }
+        }
         if (name == null) name = uri.lastPathSegment?.substringAfterLast('/') ?: "file"
         if (size < 0 && uri.scheme == "file") size = runCatching { java.io.File(uri.path!!).length() }.getOrDefault(-1L)
+        if (modified <= 0L && uri.scheme == "file") modified = runCatching { java.io.File(uri.path!!).lastModified() }.getOrDefault(0L)
+        if (modified <= 0L) modified = System.currentTimeMillis()
         val mime = c.contentResolver.getType(uri) ?: mimeHint
-        return SourceFile(uri, Names.sanitize(name!!), size, mime, System.currentTimeMillis())
+        return SourceFile(uri, Names.sanitize(name!!), size, mime, modified)
     }
 
     /** Adds files to the queue as one batch. `paused` = "add to queue for later". */

@@ -131,9 +131,17 @@ class SmbConn(val dest: Destination) : AutoCloseable {
         disk().list(full(path)).filter { it.fileName != "." && it.fileName != ".." && it.fileName != TRASH }.map {
             val dir = (it.fileAttributes and DIR) != 0L
             RemoteEntry(it.fileName, listOf(path.trim('/'), it.fileName).filter { s -> s.isNotEmpty() }.joinToString("/"),
-                dir, it.endOfFile, it.changeTime.toEpochMillis())
+                dir, it.endOfFile, it.lastWriteTime.toEpochMillis().takeIf { t -> t > 0 } ?: it.changeTime.toEpochMillis())
         }
     } catch (e: Exception) { throw e.toSmbError() }
+
+    fun setModified(path: String, millis: Long) = runCatching {
+        val d = disk(); val p = full(path)
+        val attrs = d.getFileInformation(p).basicInformation.fileAttributes
+        val ft = com.hierynomus.msdtyp.FileTime.ofEpochMillis(millis)
+        val skip = com.hierynomus.msfscc.fileinformation.FileBasicInformation.DONT_SET
+        d.setFileInformation(p, com.hierynomus.msfscc.fileinformation.FileBasicInformation(ft, skip, ft, skip, attrs))
+    }
 
     fun exists(path: String): Boolean = try { disk().let { it.fileExists(full(path)) || it.folderExists(full(path)) } } catch (e: Exception) { throw e.toSmbError() }
     fun fileExists(path: String): Boolean = try { disk().fileExists(full(path)) } catch (e: Exception) { throw e.toSmbError() }

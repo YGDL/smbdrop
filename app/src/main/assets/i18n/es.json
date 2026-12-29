@@ -380,5 +380,7 @@
   "Images": "Imágenes",
   "Documents": "Documentos",
   "Folders": "Carpetas",
-  "Recent searches": "Búsquedas recientes"
+  "Recent searches": "Búsquedas recientes",
+  "Ascending ↑": "Ascendente ↑",
+  "Descending ↓": "Descendente ↓"
 }

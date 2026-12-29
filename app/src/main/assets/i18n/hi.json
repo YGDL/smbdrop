@@ -380,5 +380,7 @@
   "Images": "चित्र",
   "Documents": "दस्तावेज़",
   "Folders": "फ़ोल्डर",
-  "Recent searches": "हाल की खोजें"
+  "Recent searches": "हाल की खोजें",
+  "Ascending ↑": "आरोही ↑",
+  "Descending ↓": "अवरोही ↓"
 }

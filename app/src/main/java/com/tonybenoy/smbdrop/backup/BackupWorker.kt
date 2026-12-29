@@ -47,7 +47,7 @@ class BackupWorker(private val ctx: Context, params: WorkerParameters) : Corouti
         val rel = if (src.type == "SCREENSHOTS") listOf("%Screenshots%") else listOf("DCIM/%")
         for ((coll, isVideo) in listOf(MediaStore.Images.Media.EXTERNAL_CONTENT_URI to false, MediaStore.Video.Media.EXTERNAL_CONTENT_URI to true)) {
             val proj = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE,
-                MediaStore.MediaColumns.MIME_TYPE, MediaStore.MediaColumns.DATE_MODIFIED, MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.RELATIVE_PATH)
+                MediaStore.MediaColumns.MIME_TYPE, MediaStore.MediaColumns.DATE_TAKEN, MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.RELATIVE_PATH)
             val sel = "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? AND ${MediaStore.MediaColumns.DATE_ADDED} > ? AND ${MediaStore.MediaColumns.IS_PENDING}=0"
             runCatching {
                 ctx.contentResolver.query(coll, proj, sel, arrayOf(rel[0], src.onlyNewFrom.toString()), "${MediaStore.MediaColumns.DATE_ADDED} ASC")?.use { c ->

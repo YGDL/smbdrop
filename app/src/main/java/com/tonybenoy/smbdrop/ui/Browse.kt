@@ -59,6 +59,7 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
     var grid by remember { mutableStateOf(false) }
     var sort by remember { mutableStateOf("name") }
+    var desc by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var searching by remember { mutableStateOf(false) }
     var globalQuery by remember { mutableStateOf("") }
@@ -192,7 +193,8 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
     val d = dest!!
     val shown = entries.filter { query.isBlank() || it.name.contains(query, true) }
         .sortedWith(compareByDescending<RemoteEntry> { it.isDir }.thenComparator { a, b ->
-            when (sort) { "date" -> b.modified.compareTo(a.modified); "size" -> b.size.compareTo(a.size); else -> a.name.compareTo(b.name, true) }
+            val cmp = when (sort) { "date" -> a.modified.compareTo(b.modified); "size" -> a.size.compareTo(b.size); else -> a.name.compareTo(b.name, true) }
+            if (desc) -cmp else cmp
         })
     val isFav = favs.any { it.destinationId == d.id && it.path == path }
 
@@ -258,7 +260,8 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
                     Box {
                         IconButton({ menu = true }) { Icon(Icons.Filled.MoreVert, tr("More")) }
                         DropdownMenu(menu, { menu = false }) {
-                            listOf("name", "date", "size").forEach { k -> DropdownMenuItem({ Text((if (sort == k) "✓  " else "     ") + tr(k.replaceFirstChar { it.uppercase() })) }, { sort = k; menu = false }) }
+                            listOf("name", "date", "size").forEach { k -> DropdownMenuItem({ Text((if (sort == k) "✓  " else "     ") + tr(k.replaceFirstChar { it.uppercase() })) }, { sort = k; desc = k != "name"; menu = false }) }
+                            DropdownMenuItem({ Text("     " + tr(if (desc) "Descending ↓" else "Ascending ↑")) }, { desc = !desc; menu = false })
                             HorizontalDivider()
                             DropdownMenuItem({ Text(if (grid) tr("List") else tr("Grid")) }, { grid = !grid; menu = false })
                             DropdownMenuItem({ Text(tr("New folder")) }, { text = ""; dialog = "mkdir"; menu = false })

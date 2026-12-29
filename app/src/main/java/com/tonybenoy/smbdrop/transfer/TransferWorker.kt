@@ -213,6 +213,7 @@ class TransferWorker(private val ctx: Context, params: WorkerParameters) : Corou
                 }
                 if (!alreadyThere) conn.renameOpen(f, finalPath, item.conflict == "REPLACE")
             }
+            if (item.sourceModified > 0) conn.setModified(finalPath, item.sourceModified)
             if (alreadyThere) runCatching { conn.delete(partPath, false) }
         }
         if (settings.verifyHash && offset < 200L shl 20) verifyHash(conn, uri, finalPath)
