@@ -79,6 +79,8 @@ dependencies {
     implementation("androidx.datastore:datastore-preferences:1.1.7")
     implementation("androidx.biometric:biometric:1.1.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    implementation("androidx.media3:media3-exoplayer:1.11.2")
+    implementation("androidx.media3:media3-ui:1.11.2")
     implementation("com.hierynomus:smbj:0.14.0")
     implementation("dev.chrisbanes.haze:haze:1.6.10")
     implementation("com.rapid7.client:dcerpc:0.12.13")

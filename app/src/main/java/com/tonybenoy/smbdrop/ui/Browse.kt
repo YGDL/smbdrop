@@ -498,12 +498,11 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
                     val ext = Names.ext(e.name)
                     val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"
                     val isVideo = mime.startsWith("video/") || ext in setOf("mp4", "mkv", "mov", "avi", "webm", "m4v", "3gp", "ts")
-                    // Videos open immediately through a loopback HTTP Range stream so every player can
-                    // start playing at once and seek while fetching from SMB on demand (no full download).
+                    // Videos play in-app via MediaPlayer.MediaDataSource reading directly from SMB
+                    // (instant start, on-demand seek, no full download, no OEM player restrictions).
                     if (isVideo) {
-                        com.tonybenoy.smbdrop.stream.VideoStreamServer.ensureStarted(vm.app)
-                        val url = com.tonybenoy.smbdrop.stream.VideoStreamServer.url(d.id, e.path, mime)
-                        val view = Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(url), mime)
+                        val view = Intent(ctx, VideoPlayerActivity::class.java)
+                            .putExtra("dest_id", d.id).putExtra("path", e.path).putExtra("title", e.name)
                         try { ctx.startActivity(view) } catch (ex: Exception) { scope.launch { snack.showSnackbar(tr("No app can open this file")) } }
                         return
                     }
