@@ -174,6 +174,8 @@ class TransferWorker(private val ctx: Context, params: WorkerParameters) : Corou
         val remotePart = if (conn.fileExists(partPath)) conn.size(partPath) else 0L
         val (input, srcSize) = try { openSource(uri, remotePart) } catch (e: Exception) { throw SmbError.Protocol("Couldn't read the shared file") }
         val total = if (item.size > 0) item.size else srcSize
+        // EXIF is read-only; raw bytes (including the full EXIF block) are streamed verbatim, never rewritten.
+        val exif = Dates.exifCreationTime(ctx, uri, finalName, item.mime)
         var offset = remotePart
         if (total in 1 until offset) { offset = 0; input.close(); return restartFromZero(item) }
 
@@ -213,11 +215,11 @@ class TransferWorker(private val ctx: Context, params: WorkerParameters) : Corou
                 }
                 if (!alreadyThere) conn.renameOpen(f, finalPath, item.conflict == "REPLACE")
             }
-            // Server timestamp must match the EXIF creation time exactly; never use filename or queued metadata.
-            val exif = Dates.exifCreationTime(ctx, uri, finalName, item.mime)
+            // Only the SMB filesystem mtime is changed; file content and EXIF bytes stay untouched.
             if (exif > 0) conn.setModified(finalPath, exif)
             if (alreadyThere) runCatching { conn.delete(partPath, false) }
         }
+        // Optional SHA-256 verification (Settings); byte-for-byte EXIF preservation is guaranteed by raw streaming.
         if (settings.verifyHash && offset < 200L shl 20) verifyHash(conn, uri, finalPath)
 
         dao.update((dao.get(item.id) ?: item).copy(state = TState.DONE, bytesDone = offset, size = offset, error = null,

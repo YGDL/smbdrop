@@ -40,6 +40,7 @@ object Dates {
         }
         return runCatching {
             c.contentResolver.openInputStream(uri)?.use { input ->
+                // Strictly read-only: getAttribute only. Never call setAttribute/saveAttributes.
                 val ex = ExifInterface(input)
                 listOf(
                     ExifInterface.TAG_DATETIME_ORIGINAL,
