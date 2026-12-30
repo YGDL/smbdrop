@@ -28,7 +28,7 @@ class SmbDataSource(private val conn: SmbConn, private val path: String) : BaseD
     private var statBytes = 0L
     private var statStart = System.currentTimeMillis()
 
-    @Synchronized override fun open(dataSpec: DataSpec): Long {
+    override fun open(dataSpec: DataSpec): Long {
         close()
         val size = conn.size(path)
         val start = dataSpec.position.coerceIn(0L, size)
@@ -44,7 +44,7 @@ class SmbDataSource(private val conn: SmbConn, private val path: String) : BaseD
         return remaining
     }
 
-    @Synchronized override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
         if (remaining <= 0L || length <= 0) return C.RESULT_END_OF_INPUT
         val want = min(length.toLong(), remaining).toInt()
         if (pos < winStart || pos >= winStart + winBuf.size) {
@@ -97,7 +97,7 @@ class SmbDataSource(private val conn: SmbConn, private val path: String) : BaseD
 
     override fun getUri(): Uri? = spec?.uri
 
-    @Synchronized override fun close() {
+    override fun close() {
         if (opened) transferEnded()
         opened = false
         runCatching { file?.close() }; file = null
@@ -106,7 +106,7 @@ class SmbDataSource(private val conn: SmbConn, private val path: String) : BaseD
 
 @UnstableApi
 class SmbDataSourceFactory(private val dest: Destination, private val path: String) : DataSource.Factory {
-    private val conn = SmbConn(dest)
+    private val conn = SmbConn(dest, soTimeoutSeconds = 10)
     override fun createDataSource(): DataSource = SmbDataSource(conn, path)
     fun close() = runCatching { conn.close() }
 }

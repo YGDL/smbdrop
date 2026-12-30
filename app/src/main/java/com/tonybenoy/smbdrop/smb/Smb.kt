@@ -73,7 +73,7 @@ const val TRASH_ORIGIN = ".origin"
 const val TRASH_DAYS = 30L
 
 /** One live SMB connection to a destination's share. All calls are blocking; use on Dispatchers.IO. */
-class SmbConn(val dest: Destination) : AutoCloseable {
+class SmbConn(val dest: Destination, private val soTimeoutSeconds: Int = 30) : AutoCloseable {
     private val client: SMBClient
     private var connection: Connection? = null
     private var session: Session? = null
@@ -85,7 +85,7 @@ class SmbConn(val dest: Destination) : AutoCloseable {
         val cfg = SmbConfig.builder()
             .withDialects(SMB2Dialect.SMB_3_1_1, SMB2Dialect.SMB_3_0_2, SMB2Dialect.SMB_3_0, SMB2Dialect.SMB_2_1, SMB2Dialect.SMB_2_0_2)
             .withTimeout(30, TimeUnit.SECONDS)
-            .withSoTimeout(30, TimeUnit.SECONDS)
+            .withSoTimeout(soTimeoutSeconds.toLong(), TimeUnit.SECONDS)
             .withMultiProtocolNegotiate(true)
             .withSigningRequired(false)
             .build()
