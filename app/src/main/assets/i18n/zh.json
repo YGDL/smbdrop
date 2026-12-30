@@ -386,5 +386,12 @@
   "Select all": "全选",
   "Cancel selection": "取消选择",
   "Some files could not be restored and were kept in the trash": "部分文件未能恢复，已保留在回收站",
-  "Details": "详细信息"
+  "Details": "详细信息",
+  "Recycle bin": "回收站",
+  "Empty recycle bin": "清空回收站",
+  "Restore": "恢复",
+  "Delete permanently": "永久删除",
+  "%1$d days left": "剩余 %1$d 天",
+  "No deleted files": "回收站为空",
+  "Items in the recycle bin are permanently removed after 30 days.": "回收站中的文件将在 30 天后自动永久删除。"
 }

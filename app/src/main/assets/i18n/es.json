@@ -386,5 +386,12 @@
   "Select all": "Seleccionar todo",
   "Cancel selection": "Cancelar selección",
   "Some files could not be restored and were kept in the trash": "Algunos archivos no se pudieron restaurar y se conservaron en la papelera",
-  "Details": "Detalles"
+  "Details": "Detalles",
+  "Recycle bin": "Papelera",
+  "Empty recycle bin": "Vaciar papelera",
+  "Restore": "Restaurar",
+  "Delete permanently": "Eliminar permanentemente",
+  "%1$d days left": "Quedan %1$d días",
+  "No deleted files": "No hay archivos eliminados",
+  "Items in the recycle bin are permanently removed after 30 days.": "Los archivos de la papelera se eliminan permanentemente después de 30 días."
 }

@@ -386,5 +386,12 @@
   "Select all": "Tout sélectionner",
   "Cancel selection": "Annuler la sélection",
   "Some files could not be restored and were kept in the trash": "Certains fichiers n'ont pas pu être restaurés et ont été conservés dans la corbeille",
-  "Details": "Détails"
+  "Details": "Détails",
+  "Recycle bin": "Corbeille",
+  "Empty recycle bin": "Vider la corbeille",
+  "Restore": "Restaurer",
+  "Delete permanently": "Supprimer définitivement",
+  "%1$d days left": "%1$d jours restants",
+  "No deleted files": "Aucun fichier supprimé",
+  "Items in the recycle bin are permanently removed after 30 days.": "Les fichiers de la corbeille sont définitivement supprimés après 30 jours."
 }

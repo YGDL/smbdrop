@@ -386,5 +386,12 @@
   "Select all": "सभी चुनें",
   "Cancel selection": "चयन रद्द करें",
   "Some files could not be restored and were kept in the trash": "कुछ फ़ाइलें पुनर्स्थापित नहीं हो सकीं और ट्रैश में रख दी गईं",
-  "Details": "विवरण"
+  "Details": "विवरण",
+  "Recycle bin": "ट्रैश",
+  "Empty recycle bin": "ट्रैश खाली करें",
+  "Restore": "पुनर्स्थापित करें",
+  "Delete permanently": "स्थायी रूप से हटाएँ",
+  "%1$d days left": "%1$d दिन शेष",
+  "No deleted files": "कोई हटाई गई फ़ाइल नहीं",
+  "Items in the recycle bin are permanently removed after 30 days.": "ट्रैश की फ़ाइलें 30 दिन बाद स्थायी रूप से हटा दी जाती हैं।"
 }

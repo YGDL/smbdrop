@@ -100,6 +100,7 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
     var reload by remember { mutableIntStateOf(0) }
     LaunchedEffect(openCount) { if (openCount < lastOpen) reload++; lastOpen = openCount }   // a transfer finished: show the new file
     var offlineOpen by remember { mutableStateOf(false) }
+    var binOpen by remember { mutableStateOf(false) }
     val offlineItems by vm.app.db.offline().all().collectAsState(emptyList())
     var copyStep by remember { mutableStateOf<String?>(null) }   // null | "dest" | "folder"
     var copyDest by remember { mutableStateOf<Destination?>(null) }
@@ -118,8 +119,7 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
         withContext(Dispatchers.IO) {
             runCatching {
                 vm.app.pool.use(d) { c ->
-                    if (c.exists(com.tonybenoy.smbdrop.smb.TRASH)) c.list(com.tonybenoy.smbdrop.smb.TRASH).filter { System.currentTimeMillis() - (it.name.toLongOrNull() ?: 0L) > 24 * 3600_000L }
-                        .forEach { c.delete(it.path, true) }
+                    com.tonybenoy.smbdrop.smb.cleanExpiredTrash(c)
                 }
             }
         }
@@ -140,6 +140,7 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
     fun docUri(d: Destination, p: String) = DocumentsContract.buildDocumentUri("com.tonybenoy.smbdrop.documents", "${d.id}:$p")
 
     if (offlineOpen) { OfflineScreen(vm) { offlineOpen = false }; return }
+    if (binOpen) { RecycleBinScreen(vm) { binOpen = false }; return }
     if (dest == null) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item { ScreenTitle(tr("Browse")) }
@@ -180,6 +181,9 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
                     }
                 }
             } else {
+            item { Box(Modifier.padding(horizontal = 20.dp)) { Card28(onClick = { binOpen = true }) {
+                Text("🗑 " + tr("Recycle bin"), style = MaterialTheme.typography.titleSmall)
+                Text(tr("Items in the recycle bin are permanently removed after 30 days."), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) } } }
             if (offlineItems.isNotEmpty()) item { Box(Modifier.padding(horizontal = 20.dp)) { Card28(onClick = { offlineOpen = true }) {
                 Text("📥 " + tr("Available offline"), style = MaterialTheme.typography.titleSmall)
                 Text(if (offlineItems.size == 1) tr("1 item saved on this phone") else trf("%1\$d items saved on this phone", offlineItems.size), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) } } }
@@ -343,7 +347,7 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
         val gate = Semaphore(8)
         val moved = java.util.Collections.synchronizedList(mutableListOf<RemoteEntry>())
         val failed = java.util.Collections.synchronizedList(mutableListOf<String>())
-        runCatching { vm.app.pool.use(d) { it.mkdirs(trash) } }
+        runCatching { vm.app.pool.use(d) { it.mkdirs(trash); it.writeText("$trash/${com.tonybenoy.smbdrop.smb.TRASH_ORIGIN}", path) } }
         coroutineScope {
             pick.map { e -> launch(Dispatchers.IO) {
                 gate.withPermit {

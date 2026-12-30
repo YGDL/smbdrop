@@ -69,6 +69,8 @@ data class RemoteEntry(
 
 private const val DIR = 0x10L
 const val TRASH = ".smbdrop-trash"
+const val TRASH_ORIGIN = ".origin"
+const val TRASH_DAYS = 30L
 
 /** One live SMB connection to a destination's share. All calls are blocking; use on Dispatchers.IO. */
 class SmbConn(val dest: Destination) : AutoCloseable {
@@ -209,6 +211,22 @@ class SmbConn(val dest: Destination) : AutoCloseable {
     }
 
     fun freeSpace(): Long = try { disk().shareInformation.freeSpace } catch (e: Exception) { -1 }
+
+    /** Small UTF-8 text helpers (used for the trash batch's original-folder marker). */
+    fun readText(path: String): String = try {
+        openRead(path).use { f ->
+            val size = f.fileInformation.standardInformation.endOfFile
+            val buf = ByteArray(size.coerceAtMost(64L shl 10).toInt())
+            var pos = 0L; var got = 0
+            while (got < buf.size) { val n = f.read(buf, pos + got, got, buf.size - got); if (n <= 0) break; got += n; pos += n }
+            String(buf, 0, got, Charsets.UTF_8)
+        }
+    } catch (e: Exception) { throw e.toSmbError() }
+
+    fun writeText(path: String, text: String) = try {
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        openWrite(path, truncate = true).use { f -> f.write(bytes, 0, 0, bytes.size); f.flush() }
+    } catch (e: Exception) { throw e.toSmbError() }
 
     @Synchronized override fun close() {
         runCatching { share?.close() }; runCatching { session?.close() }; runCatching { connection?.close() }

@@ -386,5 +386,12 @@
   "Select all": "Alle auswählen",
   "Cancel selection": "Auswahl aufheben",
   "Some files could not be restored and were kept in the trash": "Einige Dateien konnten nicht wiederhergestellt werden und wurden im Papierkorb behalten",
-  "Details": "Details"
+  "Details": "Details",
+  "Recycle bin": "Papierkorb",
+  "Empty recycle bin": "Papierkorb leeren",
+  "Restore": "Wiederherstellen",
+  "Delete permanently": "Endgültig löschen",
+  "%1$d days left": "Noch %1$d Tage",
+  "No deleted files": "Keine gelöschten Dateien",
+  "Items in the recycle bin are permanently removed after 30 days.": "Dateien im Papierkorb werden nach 30 Tagen endgültig gelöscht."
 }
