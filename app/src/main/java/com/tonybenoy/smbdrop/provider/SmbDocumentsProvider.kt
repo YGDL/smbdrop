@@ -122,28 +122,25 @@ class SmbDocumentsProvider : DocumentsProvider() {
         val conn = app.pool.get(d)
         val file: File = conn.openRead(path)
         val size = file.fileInformation.standardInformation.endOfFile
-        return sm.openProxyFileDescriptor(pfdMode, ReadAheadCallback(file, size), handler)
+        return sm.openProxyFileDescriptor(pfdMode, StreamCallback(file, size), handler)
     }
 
-    /** Read callback with a 4 MB read-ahead window so other apps can seek in large files. */
-    internal class ReadAheadCallback(val f: File, val size: Long) : ProxyFileDescriptorCallback() {
-        private val win = 4 shl 20
-        private var winStart = -1L
-        private var winBuf = ByteArray(0)
+    /** On-demand positional read: returns exactly what the player asks for instead of blocking on a
+     * large read-ahead window, so playback can start immediately even on slow links. */
+    internal class StreamCallback(val f: File, val size: Long) : ProxyFileDescriptorCallback() {
         override fun onGetSize() = size
         override fun onRead(offset: Long, sz: Int, data: ByteArray): Int {
             try {
                 if (offset >= size) return 0
-                if (winStart < 0 || offset < winStart || offset + sz > winStart + winBuf.size) {
-                    val want = maxOf(win.toLong(), sz.toLong()).coerceAtMost(size - offset).toInt()
-                    val b = ByteArray(want); var got = 0
-                    while (got < want) { val n = f.read(b, offset + got, got, minOf(1 shl 20, want - got)); if (n <= 0) break; got += n }
-                    winBuf = b.copyOf(got); winStart = offset
+                val want = minOf(sz.toLong(), size - offset, (256 shl 10).toLong()).toInt()
+                val b = ByteArray(want); var got = 0
+                while (got < want) {
+                    val n = f.read(b, offset + got, got, minOf(64 shl 10, want - got))
+                    if (n <= 0) break
+                    got += n
                 }
-                val from = (offset - winStart).toInt()
-                val n = minOf(sz, winBuf.size - from).coerceAtLeast(0)
-                System.arraycopy(winBuf, from, data, 0, n)
-                return n
+                System.arraycopy(b, 0, data, 0, got)
+                return got
             } catch (e: Exception) { throw ErrnoException("read", OsConstants.EIO) }
         }
         override fun onRelease() { runCatching { f.close() } }
@@ -295,7 +292,7 @@ object Thumbs {
     /** First page rendered on white; the file is read through a seekable proxy descriptor, not downloaded. */
     private fun pdf(c: android.content.Context, file: File, size: Long, px: Int): android.graphics.Bitmap? {
         val sm = c.getSystemService(StorageManager::class.java)
-        val pfd = sm.openProxyFileDescriptor(ParcelFileDescriptor.MODE_READ_ONLY, SmbDocumentsProvider.ReadAheadCallback(file, size), handler)
+        val pfd = sm.openProxyFileDescriptor(ParcelFileDescriptor.MODE_READ_ONLY, SmbDocumentsProvider.StreamCallback(file, size), handler)
         try {
             android.graphics.pdf.PdfRenderer(pfd).use { r ->
                 if (r.pageCount == 0) return null
