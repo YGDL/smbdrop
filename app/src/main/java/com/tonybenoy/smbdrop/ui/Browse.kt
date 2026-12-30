@@ -42,7 +42,6 @@ import com.tonybenoy.smbdrop.provider.Thumbs
 import com.tonybenoy.smbdrop.routing.Names
 import com.tonybenoy.smbdrop.smb.RemoteEntry
 import com.tonybenoy.smbdrop.smb.toSmbError
-import com.tonybenoy.smbdrop.transfer.Dates
 import com.tonybenoy.smbdrop.transfer.Enqueue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -208,13 +207,6 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
             if (desc) -cmp else cmp
         })
     val isFav = favs.any { it.destinationId == d.id && it.path == path }
-    val dateMismatchPaths by remember(shown) {
-        derivedStateOf {
-            shown.filter { !it.isDir && Dates.fromFileName(it.name).let { want ->
-                want > 0 && kotlin.math.abs(it.modified - want) > 86_400_000L
-            } }.map { it.path }
-        }
-    }
 
     // Android-style range selection: one gesture handler on the list maps pointer Y to the item under it,
     // disables list scrolling while dragging and auto-scrolls near the edges.
@@ -278,26 +270,6 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
             }
         }
     }
-    fun fixDates(paths: List<String>, onlyMismatched: Boolean) {
-        selected = emptySet()
-        scope.launch {
-            val fixed = withContext(Dispatchers.IO) {
-                var n = 0
-                runCatching { vm.app.pool.use(d) { c ->
-                    for (p in paths) {
-                        val want = Dates.fromFileName(p.substringAfterLast('/'))
-                        if (want <= 0L) continue
-                        if (onlyMismatched && kotlin.math.abs(c.getModified(p) - want) < 86_400_000L) continue
-                        if (c.setModified(p, want)) n++
-                    }
-                } }
-                n
-            }
-            snack.showSnackbar(if (fixed == 0) tr("No dates to fix") else trf("Fixed %1\$d dates", fixed))
-            reload++
-        }
-    }
-
     suspend fun offerUndo(msg: String, moved: List<Triple<String, String, Boolean>>) {
         val r = withTimeoutOrNull(6000) { snack.showSnackbar(msg, tr("Undo"), duration = SnackbarDuration.Indefinite) }
         if (r == SnackbarResult.ActionPerformed) {
@@ -365,8 +337,6 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
                             HorizontalDivider()
                             DropdownMenuItem({ Text(if (grid) tr("List") else tr("Grid")) }, { grid = !grid; menu = false })
                             DropdownMenuItem({ Text(tr("New folder")) }, { text = ""; dialog = "mkdir"; menu = false })
-                            DropdownMenuItem({ Text(tr("Fix dates in this folder")) }, { menu = false
-                                fixDates(shown.take(500).filter { !it.isDir }.map { it.path }, onlyMismatched = true) })
                         }
                     }
                 }
@@ -378,14 +348,6 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
                 }
             }
             if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-            if (dateMismatchPaths.isNotEmpty() && selected.isEmpty()) Row(
-                Modifier.fillMaxWidth().background(warning().copy(alpha = 0.12f))
-                    .clickable { fixDates(dateMismatchPaths, onlyMismatched = true) }.padding(horizontal = 20.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(trf("%1\$d dates don't match file names", dateMismatchPaths.size), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = warning())
-                Text(tr("Fix dates"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-            }
             if (openCount > 0) Text(trf("%1\$d transferring · View queue", openCount), Modifier.fillMaxWidth().clickable { openQueue() }.padding(horizontal = 20.dp, vertical = 10.dp),
                 color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
             error?.let { Box(Modifier.padding(16.dp)) { StatusCard(tr("Couldn't open folder"), it, danger(), tr("Retry")) { reload++ } } }
@@ -470,7 +432,6 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
                     IconButton({ moreMenu = true }) { Icon(Icons.Filled.MoreVert, tr("More")) }
                     DropdownMenu(moreMenu, { moreMenu = false }) {
                         if (selected.size == 1) DropdownMenuItem({ Text(tr("Rename")) }, { moreMenu = false; text = entries.first { it.path == selected.first() }.name; dialog = "rename" })
-                        DropdownMenuItem({ Text(tr("Fix dates")) }, { moreMenu = false; fixDates(selected.toList(), onlyMismatched = false) })
                         DropdownMenuItem({ Text(tr("Move")) }, { moreMenu = false; movePick = true })
                         DropdownMenuItem({ Text(tr("Copy to…")) }, { moreMenu = false; copyStep = "dest" })
                         DropdownMenuItem({ Text(tr("Keep offline")) }, { moreMenu = false

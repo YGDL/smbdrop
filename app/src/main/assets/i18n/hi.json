@@ -384,10 +384,5 @@
   "Ascending ↑": "आरोही ↑",
   "Descending ↓": "अवरोही ↓",
   "Select all": "सभी चुनें",
-  "Cancel selection": "चयन रद्द करें",
-  "Fix dates": "तारीखें ठीक करें",
-  "Fix dates in this folder": "इस फ़ोल्डर की तारीखें ठीक करें",
-  "Fixed %1$d dates": "%1$d तारीखें ठीक की गईं",
-  "No dates to fix": "ठीक करने के लिए कोई तारीख नहीं",
-  "%1$d dates don't match file names": "%1$d तारीखें फ़ाइल नामों से मेल नहीं खातीं"
+  "Cancel selection": "चयन रद्द करें"
 }

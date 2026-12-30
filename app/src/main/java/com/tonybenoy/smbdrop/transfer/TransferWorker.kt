@@ -213,9 +213,9 @@ class TransferWorker(private val ctx: Context, params: WorkerParameters) : Corou
                 }
                 if (!alreadyThere) conn.renameOpen(f, finalPath, item.conflict == "REPLACE")
             }
-            // Resolve the date from the source again: queued items from older versions may carry a stale/upload timestamp.
-            val want = Dates.fromUri(ctx, uri, finalName, item.mime).takeIf { it > 0 } ?: item.sourceModified
-            if (want > 0) conn.setModified(finalPath, want)
+            // Server timestamp must match the EXIF creation time exactly; never use filename or queued metadata.
+            val exif = Dates.exifCreationTime(ctx, uri, finalName, item.mime)
+            if (exif > 0) conn.setModified(finalPath, exif)
             if (alreadyThere) runCatching { conn.delete(partPath, false) }
         }
         if (settings.verifyHash && offset < 200L shl 20) verifyHash(conn, uri, finalPath)
