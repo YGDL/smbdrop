@@ -6,6 +6,7 @@ import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Color as AndroidColor
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.Bundle
 import android.os.PowerManager
 import android.view.View
@@ -40,6 +41,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackParameters
@@ -55,6 +57,7 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.ui.PlayerView
@@ -80,6 +83,7 @@ class VideoPlayerActivity : ComponentActivity() {
         set(v) { playerState.value = v }
     private var dest: Destination? = null
     private var smbFactory: SmbDataSourceFactory? = null
+    private var currentSource: MediaSource? = null
     private var retries = 0
     private var destId = -1L
     private var path = ""
@@ -87,6 +91,7 @@ class VideoPlayerActivity : ComponentActivity() {
     private var profile = 1
     private var orientationLocked = false
     private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
     private var currentOrientation = Configuration.ORIENTATION_PORTRAIT
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -103,6 +108,10 @@ class VideoPlayerActivity : ComponentActivity() {
         immersive()
         wakeLock = (getSystemService(Context.POWER_SERVICE) as PowerManager)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SMBDrop:Video").apply { acquire() }
+        wifiLock = runCatching {
+            (applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager)
+                .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "SMBDrop:Video").apply { acquire() }
+        }.getOrNull()
         runCatching { startForegroundService(Intent(this, PlaybackKeepAliveService::class.java)) }
 
         setContent { PlayerScreen() }
@@ -168,28 +177,50 @@ class VideoPlayerActivity : ComponentActivity() {
                 setAllowInvalidateSelectionsOnRendererCapabilitiesChange(true)
             })
         }
+        val src = msf.createMediaSource(MediaItem.fromUri(Uri.parse("smb://${d.id}/" + Uri.encode(path))))
+        currentSource = src
         val exo = ExoPlayer.Builder(this)
             .setLoadControl(loadControl())
             .setRenderersFactory(renderers)
             .setTrackSelector(selector)
             .setMediaSourceFactory(msf)
             .build().apply {
-                setMediaSource(msf.createMediaSource(
-                    MediaItem.fromUri(Uri.parse("smb://${d.id}/" + Uri.encode(path)))))
+                setAudioAttributes(AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
+                setMediaSource(src)
                 seekTo(position)
                 playWhenReady = true
                 addListener(object : Player.Listener {
                     override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                         android.util.Log.w("SmbVideo", "ExoPlayer error", error)
-                        // Never kill the screen on a transient SMB/IO error: reconnect and resume.
-                        val at = if (error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE)
-                            0L else (player?.currentPosition ?: position).coerceAtLeast(0L)
+                        // First retry in-place with Player.retry() (keeps the SMB connection and playback position);
+                        // only rebuild the player after repeated failures. Never finish on transient IO errors.
                         val attempt = ++retries
-                        if (attempt <= 8) {
-                            Toast.makeText(this@VideoPlayerActivity, "连接中断，正在重连（$attempt/8）", Toast.LENGTH_SHORT).show()
+                        if (attempt <= 20) {
+                            if (attempt > 2) {
+                                Toast.makeText(this@VideoPlayerActivity, "连接中断，正在重连（$attempt）", Toast.LENGTH_SHORT).show()
+                            }
                             scope.launch {
-                                delay(minOf(400L * attempt, 3_000L))
-                                if (!isFinishing) restart(at)
+                                delay(minOf(500L * attempt, 3_000L))
+                                if (isFinishing) return@launch
+                                if (attempt <= 4) {
+                                    // reconnect SMB share in place without rebuilding the player
+                                    runCatching { smbFactory?.reconnect() }
+                                    val at = (player?.currentPosition ?: 0L).coerceAtLeast(0L)
+                                    runCatching {
+                                        player?.let { p ->
+                                            currentSource?.let { p.setMediaSource(it) }
+                                            p.seekTo(at)
+                                            p.playWhenReady = true
+                                            p.prepare()
+                                        }
+                                    }
+                                } else {
+                                    val at = if (error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE)
+                                        0L else (player?.currentPosition ?: position).coerceAtLeast(0L)
+                                    restart(at)
+                                }
                             }
                         } else {
                             Toast.makeText(this@VideoPlayerActivity, error.message ?: "Playback failed", Toast.LENGTH_LONG).show()
@@ -249,6 +280,7 @@ class VideoPlayerActivity : ComponentActivity() {
         smbFactory?.close()
         smbFactory = null
         runCatching { wakeLock?.release() }; wakeLock = null
+        runCatching { wifiLock?.release() }; wifiLock = null
         runCatching { stopService(Intent(this, PlaybackKeepAliveService::class.java)) }
         scope.cancel()
         super.onDestroy()
@@ -290,6 +322,7 @@ class VideoPlayerActivity : ComponentActivity() {
                     buf = p.bufferedPosition.coerceAtLeast(0L)
                     playing = p.isPlaying
                     speed = p.playbackParameters.speed
+                    if (p.isPlaying && buf > pos + 10_000L && retries > 0) retries = 0
                     if (dur > 0L) {
                         cacheSpans = runCatching {
                             videoCache().getCachedSpans(cacheKey).map { it.position to (it.position + it.length) }

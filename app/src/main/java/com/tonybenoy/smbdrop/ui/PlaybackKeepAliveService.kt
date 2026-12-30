@@ -21,7 +21,7 @@ class PlaybackKeepAliveService : Service() {
         startForeground(9101, Notification.Builder(this, "smbdrop_playback")
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle("SMB Drop")
-            .setContentText("正在播放视频")
+            .setContentText("后台播放中")
             .setOngoing(true)
             .build())
     }

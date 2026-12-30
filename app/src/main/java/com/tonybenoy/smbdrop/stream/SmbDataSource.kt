@@ -109,4 +109,6 @@ class SmbDataSourceFactory(private val dest: Destination, private val path: Stri
     private val conn = SmbConn(dest, soTimeoutSeconds = 10)
     override fun createDataSource(): DataSource = SmbDataSource(conn, path)
     fun close() = runCatching { conn.close() }
+    /** Force a fresh SMB session on the next read without changing the ExoPlayer instance. */
+    fun reconnect() = runCatching { conn.close() }
 }
