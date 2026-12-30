@@ -64,10 +64,15 @@ object Dates {
             .firstNotNullOfOrNull { tag -> fromExif(ex.getAttribute(tag)) } ?: 0L
     }.getOrDefault(0L)
 
-    /** Best-effort capture time for a shared or uploaded file. MediaStore DATE_TAKEN/DATE_MODIFIED are already ms. */
+    /** Best-effort capture time: date-stamped filename (camera-generated) is more trustworthy than MediaStore,
+     * which can be overwritten on import/copy. MediaStore DATE_TAKEN is already ms; DATE_MODIFIED is seconds. */
     fun fromUri(c: Context, uri: Uri, name: String, mime: String?): Long {
-        var ms = 0L
-        runCatching {
+        var ms = fromFileName(name)
+        val ext = Names.ext(name)
+        if (ms <= 0L && (mime?.startsWith("image/") == true || ext in setOf("jpg", "jpeg", "png", "heic", "webp", "tif", "tiff"))) {
+            runCatching { c.contentResolver.openInputStream(uri)?.use { ms = exifTime(it) } }
+        }
+        if (ms <= 0L) runCatching {
             c.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.DATE_TAKEN, MediaStore.MediaColumns.DATE_MODIFIED),
                 null, null, null)?.use { cur ->
                 if (cur.moveToFirst()) {
@@ -82,11 +87,6 @@ object Dates {
                 if (cur.moveToFirst() && !cur.isNull(0)) ms = sane(cur.getLong(0))
             }
         }
-        val ext = Names.ext(name)
-        if (ms <= 0L && (mime?.startsWith("image/") == true || ext in setOf("jpg", "jpeg", "png", "heic", "webp", "tif", "tiff"))) {
-            runCatching { c.contentResolver.openInputStream(uri)?.use { ms = exifTime(it) } }
-        }
-        if (ms <= 0L) ms = fromFileName(name)
         if (ms <= 0L && uri.scheme == "file") ms = runCatching { sane(java.io.File(uri.path!!).lastModified()) }.getOrDefault(0L)
         return ms
     }

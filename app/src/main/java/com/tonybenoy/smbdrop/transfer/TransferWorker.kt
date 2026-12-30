@@ -213,7 +213,9 @@ class TransferWorker(private val ctx: Context, params: WorkerParameters) : Corou
                 }
                 if (!alreadyThere) conn.renameOpen(f, finalPath, item.conflict == "REPLACE")
             }
-            if (item.sourceModified > 0) conn.setModified(finalPath, item.sourceModified)
+            // Resolve the date from the source again: queued items from older versions may carry a stale/upload timestamp.
+            val want = Dates.fromUri(ctx, uri, finalName, item.mime).takeIf { it > 0 } ?: item.sourceModified
+            if (want > 0) conn.setModified(finalPath, want)
             if (alreadyThere) runCatching { conn.delete(partPath, false) }
         }
         if (settings.verifyHash && offset < 200L shl 20) verifyHash(conn, uri, finalPath)

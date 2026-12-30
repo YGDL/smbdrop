@@ -388,5 +388,6 @@
   "Fix dates": "Corregir fechas",
   "Fix dates in this folder": "Corregir fechas en esta carpeta",
   "Fixed %1$d dates": "%1$d fechas corregidas",
-  "No dates to fix": "No hay fechas que corregir"
+  "No dates to fix": "No hay fechas que corregir",
+  "%1$d dates don't match file names": "%1$d fechas no coinciden con los nombres de archivo"
 }

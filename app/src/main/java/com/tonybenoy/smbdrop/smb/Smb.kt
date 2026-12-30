@@ -142,18 +142,22 @@ class SmbConn(val dest: Destination) : AutoCloseable {
     /** Set only the last-write time; 0 / -1 tell SMB servers to leave all other fields untouched. */
     fun setModified(path: String, millis: Long): Boolean {
         if (millis !in 946684800000L..4102444800000L) return false   // 2000..2100; ignore bogus/overflowed times
-        return runCatching {
-            val d = disk(); val p = full(path)
-            val ft = com.hierynomus.msdtyp.FileTime.ofEpochMillis(millis)
-            val skip = com.hierynomus.msfscc.fileinformation.FileBasicInformation.DONT_SET
-            val keep = com.hierynomus.msfscc.fileinformation.FileBasicInformation.DONT_UPDATE
-            d.setFileInformation(p, com.hierynomus.msfscc.fileinformation.FileBasicInformation(skip, skip, ft, keep, 0))
-            val back = d.getFileInformation(p).basicInformation.lastWriteTime.toEpochMillis()
-            if (kotlin.math.abs(back - millis) > 120_000) {
-                android.util.Log.w("SmbDrop", "setModified did not stick for $p: wanted $millis, got $back")
-                false
-            } else true
-        }.onFailure { android.util.Log.w("SmbDrop", "setModified failed for $path", it) }.getOrDefault(false)
+        repeat(2) { attempt ->
+            val ok = runCatching {
+                val d = disk(); val p = full(path)
+                val ft = com.hierynomus.msdtyp.FileTime.ofEpochMillis(millis)
+                val skip = com.hierynomus.msfscc.fileinformation.FileBasicInformation.DONT_SET
+                val keep = com.hierynomus.msfscc.fileinformation.FileBasicInformation.DONT_UPDATE
+                d.setFileInformation(p, com.hierynomus.msfscc.fileinformation.FileBasicInformation(skip, skip, ft, keep, 0))
+                val back = d.getFileInformation(p).basicInformation.lastWriteTime.toEpochMillis()
+                if (kotlin.math.abs(back - millis) > 120_000) {
+                    android.util.Log.w("SmbDrop", "setModified did not stick (attempt ${attempt + 1}) for $p: wanted $millis, got $back")
+                    false
+                } else true
+            }.onFailure { android.util.Log.w("SmbDrop", "setModified failed (attempt ${attempt + 1}) for $path", it) }.getOrDefault(false)
+            if (ok) return true
+        }
+        return false
     }
 
     fun exists(path: String): Boolean = try { disk().let { it.fileExists(full(path)) || it.folderExists(full(path)) } } catch (e: Exception) { throw e.toSmbError() }

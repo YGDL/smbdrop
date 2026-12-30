@@ -7,14 +7,17 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -205,37 +208,72 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
             if (desc) -cmp else cmp
         })
     val isFav = favs.any { it.destinationId == d.id && it.path == path }
+    val dateMismatchPaths by remember(shown) {
+        derivedStateOf {
+            shown.filter { !it.isDir && Dates.fromFileName(it.name).let { want ->
+                want > 0 && kotlin.math.abs(it.modified - want) > 86_400_000L
+            } }.map { it.path }
+        }
+    }
 
-    // Drag-to-select across rows: anchor = index where the gesture began, base = selection before dragging.
+    // Android-style range selection: one gesture handler on the list maps pointer Y to the item under it,
+    // disables list scrolling while dragging and auto-scrolls near the edges.
+    val listState = rememberLazyListState()
+    val gridState = rememberLazyGridState()
     var dragAnchor by remember { mutableIntStateOf(-1) }
     var dragActive by remember { mutableStateOf(false) }
     var dragBase by remember { mutableStateOf(emptySet<String>()) }
+    var longPressArmed by remember { mutableStateOf(false) }
     val touchSlop = LocalViewConfiguration.current.touchSlop
+    fun indexAt(y: Float, bounds: List<Triple<Int, Int, Int>>): Int {
+        if (bounds.isEmpty()) return -1
+        val hit = bounds.firstOrNull { y >= it.second && y < it.third }
+        return when {
+            hit != null -> hit.first
+            y < bounds.first().second -> bounds.first().first
+            else -> bounds.last().first
+        }
+    }
     fun selectRange(to: Int) {
         if (dragAnchor < 0) return
         val a = minOf(dragAnchor, to); val b = minOf(maxOf(dragAnchor, to), shown.size - 1)
-        if (b < a) return
-        selected = dragBase + shown.subList(a, b + 1).map { it.path }
+        if (b >= a) selected = dragBase + shown.subList(a, b + 1).map { it.path }
     }
-    fun Modifier.dragSelect(index: Int): Modifier = pointerInput(shown.size, touchSlop) {
-        var down = Offset.Zero
+    fun Modifier.dragSelectArea(
+        state: Any, bounds: () -> List<Triple<Int, Int, Int>>, scrollBy: suspend (Float) -> Unit,
+    ): Modifier = pointerInput(state, touchSlop) {
+        var pid = -1L; var down = Offset.Zero; var moved = false
         awaitPointerEventScope {
             while (true) {
                 val ev = awaitPointerEvent(PointerEventPass.Initial)
-                val ch = ev.changes.firstOrNull() ?: continue
+                val ch = (if (pid >= 0) ev.changes.firstOrNull { it.id.value == pid } else null)
+                    ?: ev.changes.firstOrNull { it.pressed } ?: continue
                 when (ev.type) {
                     PointerEventType.Press -> {
-                        down = ch.position
-                        if (selected.isNotEmpty()) { dragAnchor = index; dragBase = selected }
+                        pid = ch.id.value; down = ch.position; moved = false
+                        if (selected.isNotEmpty() || longPressArmed) {
+                            val idx = indexAt(ch.position.y, bounds())
+                            if (idx >= 0) { dragAnchor = idx; dragBase = selected }
+                        }
                     }
                     PointerEventType.Move -> {
-                        if (dragAnchor >= 0 && !dragActive && (ch.position - down).getDistance() > touchSlop) dragActive = true
-                        if (dragActive && dragAnchor >= 0) selectRange(index)
+                        if (ch.id.value != pid) continue
+                        if (!moved && (ch.position - down).getDistance() > touchSlop) moved = true
+                        if (moved && (dragAnchor >= 0 || longPressArmed)) {
+                            if (!dragActive) { dragActive = true; longPressArmed = false }
+                            val y = ch.position.y
+                            val idx = indexAt(y, bounds())
+                            if (idx >= 0) selectRange(idx)
+                            val h = size.height.toFloat()
+                            if (y < 72f) scope.launch { scrollBy(-14f) } else if (y > h - 72f) scope.launch { scrollBy(14f) }
+                        }
                     }
-                    PointerEventType.Enter -> { if (dragActive && dragAnchor >= 0) selectRange(index) }
-                    else -> if (ev.type == PointerEventType.Release || !ch.pressed) {
-                        dragAnchor = -1; dragActive = false; dragBase = emptySet()
+                    PointerEventType.Release -> {
+                        if (ch.id.value == pid) {
+                            dragAnchor = -1; dragActive = false; dragBase = emptySet(); longPressArmed = false; pid = -1
+                        }
                     }
+                    else -> {}
                 }
             }
         }
@@ -340,6 +378,14 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
                 }
             }
             if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (dateMismatchPaths.isNotEmpty() && selected.isEmpty()) Row(
+                Modifier.fillMaxWidth().background(warning().copy(alpha = 0.12f))
+                    .clickable { fixDates(dateMismatchPaths, onlyMismatched = true) }.padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(trf("%1\$d dates don't match file names", dateMismatchPaths.size), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = warning())
+                Text(tr("Fix dates"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            }
             if (openCount > 0) Text(trf("%1\$d transferring · View queue", openCount), Modifier.fillMaxWidth().clickable { openQueue() }.padding(horizontal = 20.dp, vertical = 10.dp),
                 color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
             error?.let { Box(Modifier.padding(16.dp)) { StatusCard(tr("Couldn't open folder"), it, danger(), tr("Retry")) { reload++ } } }
@@ -369,25 +415,33 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
                     }
                 }
             }
-            if (grid) LazyVerticalGrid(GridCells.Adaptive(110.dp), contentPadding = PaddingValues(12.dp, 8.dp, 12.dp, 96.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), userScrollEnabled = !dragActive) {
+            if (grid) LazyVerticalGrid(GridCells.Adaptive(110.dp), state = gridState,
+                modifier = Modifier.fillMaxSize().dragSelectArea(gridState,
+                    bounds = { gridState.layoutInfo.visibleItemsInfo.map { Triple(it.index, it.offset.y, it.offset.y + it.size.height) } },
+                    scrollBy = { gridState.scrollBy(it) }),
+                contentPadding = PaddingValues(12.dp, 8.dp, 12.dp, 96.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), userScrollEnabled = !dragActive) {
                 gridItemsIndexed(shown, key = { _, it -> it.path }) { idx, e ->
                     val sel = e.path in selected
-                    Column(Modifier.dragSelect(idx).clip(Shapes28).background(if (sel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer)
+                    Column(Modifier.clip(Shapes28).background(if (sel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer)
                         .combinedClickable(onClick = { click(e) }, onLongClick = {
-                            if (selected.isEmpty()) { dragAnchor = idx; dragBase = emptySet() }
-                            selected = selected + e.path
+                            dragAnchor = idx; dragBase = if (selected.isEmpty()) emptySet() else selected
+                            selected = dragBase + e.path; longPressArmed = true
                         }).padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Box(Modifier.size(90.dp).clip(RoundedCornerShapeSmall), contentAlignment = Alignment.Center) { FileThumb(vm, d, e, 90) }
                         Text(e.name, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
                     }
                 }
-            } else LazyColumn(contentPadding = PaddingValues(bottom = 96.dp), userScrollEnabled = !dragActive) {
+            } else LazyColumn(state = listState,
+                modifier = Modifier.fillMaxSize().dragSelectArea(listState,
+                    bounds = { listState.layoutInfo.visibleItemsInfo.map { Triple(it.index, it.offset, it.offset + it.size) } },
+                    scrollBy = { listState.scrollBy(it) }),
+                contentPadding = PaddingValues(bottom = 96.dp), userScrollEnabled = !dragActive) {
                 itemsIndexed(shown, key = { _, it -> it.path }) { idx, e ->
                     val sel = e.path in selected
-                    Row(Modifier.animateItem().dragSelect(idx).fillMaxWidth().background(if (sel) MaterialTheme.colorScheme.primaryContainer else androidx.compose.ui.graphics.Color.Transparent)
+                    Row(Modifier.animateItem().fillMaxWidth().background(if (sel) MaterialTheme.colorScheme.primaryContainer else androidx.compose.ui.graphics.Color.Transparent)
                         .combinedClickable(onClick = { click(e) }, onLongClick = {
-                            if (selected.isEmpty()) { dragAnchor = idx; dragBase = emptySet() }
-                            selected = selected + e.path
+                            dragAnchor = idx; dragBase = if (selected.isEmpty()) emptySet() else selected
+                            selected = dragBase + e.path; longPressArmed = true
                         }).padding(horizontal = 16.dp, vertical = 8.dp).heightIn(min = 56.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Box(Modifier.size(44.dp).clip(RoundedCornerShapeSmall), contentAlignment = Alignment.Center) { FileThumb(vm, d, e, 44) }
