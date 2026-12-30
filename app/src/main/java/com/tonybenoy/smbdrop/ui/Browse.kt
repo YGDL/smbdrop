@@ -2,6 +2,7 @@ package com.tonybenoy.smbdrop.ui
 
 import android.content.Intent
 import android.graphics.BitmapFactory
+import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -497,13 +498,12 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
                     val ext = Names.ext(e.name)
                     val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"
                     val isVideo = mime.startsWith("video/") || ext in setOf("mp4", "mkv", "mov", "avi", "webm", "m4v", "3gp", "ts")
-                    // Videos open immediately via the streaming/seekable DocumentsProvider URI so the player
-                    // appears at once and fetches from the server while watching (no full pre-download).
+                    // Videos open immediately through a loopback HTTP Range stream so every player can
+                    // start playing at once and seek while fetching from SMB on demand (no full download).
                     if (isVideo) {
-                        val streamUri = docUri(d, e.path)
-                        val view = Intent(Intent.ACTION_VIEW).setDataAndType(streamUri, mime)
-                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        view.clipData = android.content.ClipData.newRawUri("", streamUri)
+                        com.tonybenoy.smbdrop.stream.VideoStreamServer.ensureStarted(vm.app)
+                        val url = com.tonybenoy.smbdrop.stream.VideoStreamServer.url(d.id, e.path, mime)
+                        val view = Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(url), mime)
                         try { ctx.startActivity(view) } catch (ex: Exception) { scope.launch { snack.showSnackbar(tr("No app can open this file")) } }
                         return
                     }
