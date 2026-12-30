@@ -1,10 +1,13 @@
 package com.tonybenoy.smbdrop.ui
 
+import android.content.Context
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.os.Bundle
+import android.os.PowerManager
 import android.view.View
 import android.view.WindowManager
 import android.widget.Toast
@@ -58,6 +61,7 @@ import androidx.media3.ui.PlayerView
 import com.tonybenoy.smbdrop.App
 import com.tonybenoy.smbdrop.data.Destination
 import com.tonybenoy.smbdrop.stream.SmbDataSourceFactory
+import kotlin.math.max
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
@@ -75,11 +79,14 @@ class VideoPlayerActivity : ComponentActivity() {
         get() = playerState.value
         set(v) { playerState.value = v }
     private var dest: Destination? = null
+    private var smbFactory: SmbDataSourceFactory? = null
+    private var retries = 0
     private var destId = -1L
     private var path = ""
     private var title = ""
     private var profile = 1
     private var orientationLocked = false
+    private var wakeLock: PowerManager.WakeLock? = null
     private var currentOrientation = Configuration.ORIENTATION_PORTRAIT
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -94,6 +101,9 @@ class VideoPlayerActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.setNavigationBarColor(AndroidColor.BLACK)
         immersive()
+        wakeLock = (getSystemService(Context.POWER_SERVICE) as PowerManager)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SMBDrop:Video").apply { acquire() }
+        runCatching { startForegroundService(Intent(this, PlaybackKeepAliveService::class.java)) }
 
         setContent { PlayerScreen() }
         if (destId < 0 || path.isEmpty()) { finish(); return }
@@ -132,9 +142,12 @@ class VideoPlayerActivity : ComponentActivity() {
 
     private fun startPlayback(position: Long) {
         val d = dest ?: return
+        val oldFactory = smbFactory
+        val upstream = SmbDataSourceFactory(d, path)
+        smbFactory = upstream
         val factory = CacheDataSource.Factory()
             .setCache(videoCache())
-            .setUpstreamDataSourceFactory(SmbDataSourceFactory(d, path))
+            .setUpstreamDataSourceFactory(upstream)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
         val extractors = DefaultExtractorsFactory().apply {
             setConstantBitrateSeekingEnabled(true)
@@ -168,24 +181,41 @@ class VideoPlayerActivity : ComponentActivity() {
                 addListener(object : Player.Listener {
                     override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                         android.util.Log.w("SmbVideo", "ExoPlayer error", error)
-                        Toast.makeText(this@VideoPlayerActivity, error.message ?: "Playback failed", Toast.LENGTH_LONG).show()
-                        finish()
+                        // Never kill the screen on a transient SMB/IO error: reconnect and resume.
+                        val at = if (error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE)
+                            0L else (player?.currentPosition ?: position).coerceAtLeast(0L)
+                        val attempt = ++retries
+                        if (attempt <= 8) {
+                            Toast.makeText(this@VideoPlayerActivity, "连接中断，正在重连（$attempt/8）", Toast.LENGTH_SHORT).show()
+                            scope.launch {
+                                delay(minOf(400L * attempt, 3_000L))
+                                if (!isFinishing) restart(at)
+                            }
+                        } else {
+                            Toast.makeText(this@VideoPlayerActivity, error.message ?: "Playback failed", Toast.LENGTH_LONG).show()
+                        }
                     }
                 })
                 prepare()
             }
         player?.let { old -> old.release() }
+        oldFactory?.close()
         player = exo
     }
 
-    private fun applyBufferProfile() {
-        val p = player ?: return
-        val pos = p.currentPosition
-        val playing = p.isPlaying
-        getSharedPreferences("video_player", MODE_PRIVATE).edit().putInt("buffer_profile", profile).apply()
-        p.release()
+    private fun restart(position: Long) {
+        player?.let { old -> old.release() }
         player = null
-        startPlayback(pos)
+        smbFactory?.close()
+        smbFactory = null
+        startPlayback(position)
+    }
+
+    private fun applyBufferProfile() {
+        val pos = player?.currentPosition ?: 0L
+        getSharedPreferences("video_player", MODE_PRIVATE).edit().putInt("buffer_profile", profile).apply()
+        retries = 0
+        restart(pos)
     }
 
     private fun toggleOrientation() {
@@ -216,6 +246,10 @@ class VideoPlayerActivity : ComponentActivity() {
     override fun onDestroy() {
         player?.release()
         player = null
+        smbFactory?.close()
+        smbFactory = null
+        runCatching { wakeLock?.release() }; wakeLock = null
+        runCatching { stopService(Intent(this, PlaybackKeepAliveService::class.java)) }
         scope.cancel()
         super.onDestroy()
     }
@@ -244,6 +278,8 @@ class VideoPlayerActivity : ComponentActivity() {
         var speed by remember { mutableFloatStateOf(1f) }
         var selectedAudio by remember { mutableIntStateOf(-1) }
         var streamsText by remember { mutableStateOf("") }
+        var cacheSpans by remember { mutableStateOf(emptyList<Pair<Long, Long>>()) }
+        val cacheKey = "smb://${destId}/" + Uri.encode(path)
 
         LaunchedEffect(Unit) {
             while (true) {
@@ -254,6 +290,11 @@ class VideoPlayerActivity : ComponentActivity() {
                     buf = p.bufferedPosition.coerceAtLeast(0L)
                     playing = p.isPlaying
                     speed = p.playbackParameters.speed
+                    if (dur > 0L) {
+                        cacheSpans = runCatching {
+                            videoCache().getCachedSpans(cacheKey).map { it.position to (it.position + it.length) }
+                        }.getOrDefault(emptyList())
+                    }
                 }
                 delay(250L)
             }
@@ -313,7 +354,7 @@ class VideoPlayerActivity : ComponentActivity() {
                         Text(fmtTime(pos), color = Color.White, fontSize = 14.sp)
                         Spacer(Modifier.width(10.dp))
                         BufferedSeekBar(
-                            position = pos, duration = dur, buffered = buf,
+                            position = pos, duration = dur, buffered = buf, cacheSpans = cacheSpans,
                             onSeek = { ms -> player?.seekTo(ms) }, modifier = Modifier.weight(1f)
                         )
                         Spacer(Modifier.width(10.dp))
@@ -417,7 +458,10 @@ class VideoPlayerActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun BufferedSeekBar(position: Long, duration: Long, buffered: Long, onSeek: (Long) -> Unit, modifier: Modifier) {
+    private fun BufferedSeekBar(
+        position: Long, duration: Long, buffered: Long, cacheSpans: List<Pair<Long, Long>>,
+        onSeek: (Long) -> Unit, modifier: Modifier
+    ) {
         val ratio = duration.coerceAtLeast(1L).toFloat()
         val playedF = (position / ratio).coerceIn(0f, 1f)
         val bufferedF = (buffered / ratio).coerceIn(0f, 1f)
@@ -437,8 +481,14 @@ class VideoPlayerActivity : ComponentActivity() {
             Canvas(Modifier.fillMaxWidth().height(28.dp)) {
                 val y = size.height / 2
                 val o = Offset(0f, y)
-                drawLine(Color(0x66FFFFFF), o, Offset(size.width, y), strokeWidth = 4.dp.toPx())
-                drawLine(Color(0xCCBDBDBD), o, Offset(size.width * bufferedF, y), strokeWidth = 4.dp.toPx())
+                drawLine(Color(0x44FFFFFF), o, Offset(size.width, y), strokeWidth = 4.dp.toPx())
+                // Exact disk-cache coverage (persists across sessions and grows at full SMB speed).
+                cacheSpans.forEach { (s, e) ->
+                    val a = (s / ratio).coerceIn(0f, 1f) * size.width
+                    val b = (e / ratio).coerceIn(0f, 1f) * size.width
+                    if (b > a) drawLine(Color(0xFF7A7A7A), Offset(a, y), Offset(b, y), strokeWidth = 5.dp.toPx())
+                }
+                drawLine(Color(0xFFBDBDBD), o, Offset(size.width * bufferedF, y), strokeWidth = 3.dp.toPx())
                 drawLine(Color(0xFF2196F3), o, Offset(size.width * playedF, y), strokeWidth = 4.dp.toPx())
                 drawCircle(Color(0xFF2196F3), radius = 7.dp.toPx(),
                     center = Offset(size.width * playedF, y))

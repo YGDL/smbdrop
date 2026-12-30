@@ -40,6 +40,11 @@
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
 
+        <service
+            android:name=".ui.PlaybackKeepAliveService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
         <activity
             android:name=".ui.VideoPlayerActivity"
             android:exported="false"
