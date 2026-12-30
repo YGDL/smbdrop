@@ -331,17 +331,18 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
             }
         }
     }
-    /** Bulk soft-delete: bounded concurrency + per-item retries so a large selection finishes in one action. */
+    /** Soft-delete into a hidden folder on the server with 5 s undo, always (any selection size).
+     * All phases use 8-way concurrency + per-item retries so 300+ files finish quickly. */
     suspend fun deleteSelected() {
-        val stamp = System.currentTimeMillis().toString()
-        val trash = "${com.tonybenoy.smbdrop.smb.TRASH}/$stamp"
         val pick = selected.map { p ->
             entries.firstOrNull { it.path == p } ?: RemoteEntry(p.substringAfterLast('/'), p, false, 0, 0)
         }
-        runCatching { vm.app.pool.use(d) { it.mkdirs(trash) } }
-        val moved = java.util.Collections.synchronizedList(mutableListOf<Triple<RemoteEntry, String, String>>())
+        val stamp = System.currentTimeMillis().toString()
+        val trash = "${com.tonybenoy.smbdrop.smb.TRASH}/$stamp"
+        val gate = Semaphore(8)
+        val moved = java.util.Collections.synchronizedList(mutableListOf<RemoteEntry>())
         val failed = java.util.Collections.synchronizedList(mutableListOf<String>())
-        val gate = Semaphore(4)
+        runCatching { vm.app.pool.use(d) { it.mkdirs(trash) } }
         coroutineScope {
             pick.map { e -> launch(Dispatchers.IO) {
                 gate.withPermit {
@@ -352,11 +353,12 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
                         ok = runCatching { vm.app.pool.use(d) { it.rename(e.path, tp, e.isDir) } }.isSuccess
                         if (!ok) { vm.app.pool.drop(d.id); delay(200L * (it + 1)) }
                     }
-                    if (ok) moved += Triple(e, tp, trash) else failed += e.name
+                    if (ok) moved += e else failed += e.name
                 }
             } }.joinAll()
         }
-        val msg = (if (moved.size == 1) trf("Deleted %1\$s", moved[0].first.name)
+        reload++   // refresh immediately, without waiting for the 5 s undo window
+        val msg = (if (moved.size == 1) trf("Deleted %1\$s", moved[0].name)
         else trf("Deleted %1\$d items", moved.size)) +
             (if (failed.isNotEmpty()) " · " + trf("%1\$d failed", failed.size) else "")
         val r = withTimeoutOrNull(5000) {
@@ -365,14 +367,13 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
         val undoFailed = java.util.Collections.synchronizedList(mutableListOf<String>())
         withContext(Dispatchers.IO) {
             if (r == SnackbarResult.ActionPerformed) {
-                val undoGate = Semaphore(4)
                 coroutineScope {
-                    moved.map { (e, tp, _) -> launch(Dispatchers.IO) {
-                        undoGate.withPermit {
+                    moved.map { e -> launch(Dispatchers.IO) {
+                        gate.withPermit {
                             var ok = false
                             repeat(5) {
                                 if (ok) return@repeat
-                                ok = runCatching { vm.app.pool.use(d) { it.rename(tp, e.path, e.isDir) } }.isSuccess
+                                ok = runCatching { vm.app.pool.use(d) { it.rename("$trash/${e.name}", e.path, e.isDir) } }.isSuccess
                                 if (!ok) { vm.app.pool.drop(d.id); delay(200L * (it + 1)) }
                             }
                             if (!ok) undoFailed += e.name
@@ -381,7 +382,16 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
                 }
             }
             // Never destroy the trash folder while any file failed to restore.
-            if (undoFailed.isEmpty()) runCatching { vm.app.pool.use(d) { it.delete(trash, true) } }
+            if (undoFailed.isEmpty()) {
+                if (r != SnackbarResult.ActionPerformed) coroutineScope {
+                    moved.map { e -> launch(Dispatchers.IO) {
+                        gate.withPermit {
+                            runCatching { vm.app.pool.use(d) { it.delete("$trash/${e.name}", e.isDir) } }
+                        }
+                    } }.joinAll()
+                }
+                runCatching { vm.app.pool.use(d) { it.delete(trash, false) } }
+            }
         }
         if (undoFailed.isNotEmpty()) snack.showSnackbar(tr("Some files could not be restored and were kept in the trash"))
         reload++
