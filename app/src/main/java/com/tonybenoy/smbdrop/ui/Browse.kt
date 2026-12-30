@@ -131,7 +131,8 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
         val d = dest ?: return@rememberLauncherForActivityResult
         if (uris.isNotEmpty()) scope.launch {
-            Enqueue.upload(ctx, uris.map { Enqueue.describe(ctx, it) }, d.id, path, trf("Upload to %1\$s", d.nickname), "browse")
+            val files = withContext(Dispatchers.IO) { uris.map { Enqueue.describe(ctx, it) } }
+            Enqueue.upload(ctx, files, d.id, path, trf("Upload to %1\$s", d.nickname), "browse")
         }
     }
 

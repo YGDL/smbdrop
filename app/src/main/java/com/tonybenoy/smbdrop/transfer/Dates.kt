@@ -31,29 +31,30 @@ object Dates {
         return sane(ms)
     }
 
-    /** Reads the EXIF capture/creation timestamp from the source file; 0 if none exists. */
+    private val exifTags = listOf(
+        ExifInterface.TAG_DATETIME_ORIGINAL,
+        ExifInterface.TAG_DATETIME_DIGITIZED,
+        ExifInterface.TAG_DATETIME,
+    )
+
+    private fun ExifInterface.creationMillis(): Long =
+        exifTags.firstNotNullOfOrNull { tag -> fromExif(getAttribute(tag)) } ?: 0L
+
+    /** Reads the EXIF creation timestamp right before upload, without loading the whole file into memory.
+     * FileDescriptor goes through RandomAccessFile (only the EXIF segment is read); InputStream is a fallback. */
     fun exifCreationTime(c: Context, uri: Uri, name: String, mime: String?): Long {
         if (!(mime ?: "").startsWith("image/") && Names.ext(name) !in imageExt) return 0L
-        if (uri.scheme == "file") {
-            val f = java.io.File(uri.path ?: return 0L)
-            if (!f.exists() || f.length() > 100L shl 20) return 0L
+        val fd = runCatching { c.contentResolver.openFileDescriptor(uri, "r") }.getOrNull()
+        if (fd != null) return fd.use { pfd ->
+            runCatching { ExifInterface(pfd.fileDescriptor).creationMillis() }.getOrDefault(0L)
         }
-        return runCatching {
-            c.contentResolver.openInputStream(uri)?.use { input ->
-                // Strictly read-only: getAttribute only. Never call setAttribute/saveAttributes.
-                val ex = ExifInterface(input)
-                listOf(
-                    ExifInterface.TAG_DATETIME_ORIGINAL,
-                    ExifInterface.TAG_DATETIME_DIGITIZED,
-                    ExifInterface.TAG_DATETIME,
-                ).firstNotNullOfOrNull { tag -> fromExif(ex.getAttribute(tag)) } ?: 0L
-            } ?: 0L
-        }.getOrDefault(0L)
+        return runCatching { c.contentResolver.openInputStream(uri)?.use { ExifInterface(it).creationMillis() } ?: 0L }
+            .getOrDefault(0L)
     }
 
-    /** Best-effort timestamp for routing templates; the server upload uses exifCreationTime() exclusively. */
+    /** Cheap timestamp for routing templates; never reads full file bytes (2000-file shares would ANR/OOM).
+     * The server upload reads EXIF creation time separately on Dispatchers.IO. */
     fun fromUri(c: Context, uri: Uri, name: String, mime: String?): Long {
-        exifCreationTime(c, uri, name, mime).takeIf { it > 0 }?.let { return it }
         var ms = 0L
         runCatching {
             c.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.DATE_TAKEN, MediaStore.MediaColumns.DATE_MODIFIED),

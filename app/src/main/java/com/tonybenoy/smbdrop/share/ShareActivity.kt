@@ -49,7 +49,7 @@ class ShareActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         app = application as App
-        val files = collect(intent)
+        val files = runBlocking(Dispatchers.IO) { collect(intent) }
         val srcPkg = referrer?.host
         val shortcutDest = intent.getStringExtra(Intent.EXTRA_SHORTCUT_ID)?.removePrefix("dest_")?.toLongOrNull()
         val s = runBlocking { app.prefs.get() }
