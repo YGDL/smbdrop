@@ -32,6 +32,7 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -209,17 +210,21 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
         })
     val isFav = favs.any { it.destinationId == d.id && it.path == path }
 
-    // Android-style range selection: one gesture handler maps pointer Y to the visible item index.
-    // The gesture lambda stays alive across recompositions, so it must read the current list via rememberUpdatedState.
+    // Faithful Compose port of afollestad/drag-select-recyclerview's DragSelectTouchListener
+    // (the Google Photos / Android Files gesture): long-press activates at an index, dragging
+    // selects initial..current with shrink-back, and 56dp top/bottom hotspots auto-scroll with
+    // velocity proportional to penetration depth. All gesture state lives in a stable object so
+    // the long-lived pointerInput lambda never reads stale composition locals.
     val listState = rememberLazyListState()
     val gridState = rememberLazyGridState()
     val shownState = rememberUpdatedState(shown)
-    var dragAnchor by remember { mutableIntStateOf(-1) }
-    var dragActive by remember { mutableStateOf(false) }
-    var dragBase by remember { mutableStateOf(emptySet<String>()) }
-    var longPressArmed by remember { mutableStateOf(false) }
-    var edgeDelta by remember { mutableFloatStateOf(0f) }
+    val hotspotPx = with(LocalDensity.current) { 56.dp.toPx() }
+    val drag = remember { DragSelect() }
+    var autoScrollVelocity by remember { mutableIntStateOf(0) }
+    var lastDragY by remember { mutableFloatStateOf(0f) }
     val touchSlop = LocalViewConfiguration.current.touchSlop
+    fun boundsList() = listState.layoutInfo.visibleItemsInfo.map { Triple(it.index, it.offset, it.offset + it.size) }
+    fun boundsGrid() = gridState.layoutInfo.visibleItemsInfo.map { Triple(it.index, it.offset.y, it.offset.y + it.size.height) }
     fun indexAt(y: Float, bounds: List<Triple<Int, Int, Int>>): Int {
         if (bounds.isEmpty()) return -1
         val hit = bounds.firstOrNull { y >= it.second && y < it.third }
@@ -229,20 +234,64 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
             else -> bounds.last().first
         }
     }
+    /** DragSelectTouchListener.selectRange(): select from..to, unselect anything reached earlier outside that range. */
     fun selectRange(to: Int) {
-        if (dragAnchor < 0) return
         val list = shownState.value
         if (list.isEmpty()) return
-        val a = minOf(dragAnchor, to).coerceIn(0, list.lastIndex)
-        val b = maxOf(dragAnchor, to).coerceIn(0, list.lastIndex)
-        selected = dragBase + list.subList(a, b + 1).map { it.path }
+        val from = drag.initialSelection
+        val t = to.coerceIn(0, list.lastIndex)
+        val min = drag.minReached.coerceIn(0, list.lastIndex)
+        val max = drag.maxReached.coerceIn(0, list.lastIndex)
+        val out = selected.toMutableSet()
+        fun mark(i: Int, on: Boolean) {
+            val p = list.getOrNull(i)?.path ?: return
+            if (on) out += p else out -= p
+        }
+        if (t == from) {
+            for (i in min..max) if (i != from) mark(i, false)
+        } else if (t < from) {
+            for (i in t..from) mark(i, true)
+            if (min in 0 until t) for (i in min until t) if (i != from) mark(i, false)
+            if (max >= from) for (i in from + 1..max) mark(i, false)
+        } else {
+            for (i in from..t) mark(i, true)
+            if (max > t) for (i in t + 1..max) if (i != from) mark(i, false)
+            if (min >= 0) for (i in min until from) mark(i, false)
+        }
+        selected = drag.base + out
     }
-    // A single controlled loop handles edge auto-scroll (one coroutine at a time, cancelled immediately on release).
-    LaunchedEffect(edgeDelta) {
-        if (edgeDelta == 0f) return@LaunchedEffect
+    fun updateRangeAt(y: Float, bounds: List<Triple<Int, Int, Int>>) {
+        val item = indexAt(y, bounds)
+        if (item >= 0 && item != drag.lastDraggedIndex) {
+            drag.lastDraggedIndex = item
+            if (drag.minReached == -1) { drag.minReached = item; drag.maxReached = item }
+            if (item > drag.maxReached) drag.maxReached = item
+            if (item < drag.minReached) drag.minReached = item
+            selectRange(item)
+            if (drag.initialSelection == item) { drag.minReached = item; drag.maxReached = item }
+        }
+    }
+    fun activateDrag(index: Int) {
+        drag.active = true
+        drag.initialSelection = index
+        drag.lastDraggedIndex = index
+        drag.minReached = -1
+        drag.maxReached = -1
+        drag.base = if (selected.isEmpty()) emptySet() else selected
+        shownState.value.getOrNull(index)?.path?.let { selected = drag.base + it }
+    }
+    fun stopDrag() {
+        drag.active = false
+        drag.minReached = -1; drag.maxReached = -1
+        autoScrollVelocity = 0
+    }
+    // One auto-scroll runnable at 25 ms, matching DragSelectTouchListener's Handler cadence.
+    LaunchedEffect(autoScrollVelocity) {
+        if (autoScrollVelocity == 0) return@LaunchedEffect
         while (true) {
-            if (grid) gridState.scrollBy(edgeDelta) else listState.scrollBy(edgeDelta)
-            delay(16)
+            if (grid) gridState.scrollBy(autoScrollVelocity.toFloat()) else listState.scrollBy(autoScrollVelocity.toFloat())
+            updateRangeAt(lastDragY, if (grid) boundsGrid() else boundsList())
+            delay(25)
         }
     }
     fun Modifier.dragSelectArea(
@@ -255,35 +304,24 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
                 val ch = (if (pid >= 0) ev.changes.firstOrNull { it.id.value == pid } else null)
                     ?: ev.changes.firstOrNull { it.pressed } ?: continue
                 when (ev.type) {
-                    PointerEventType.Press -> {
-                        pid = ch.id.value; down = ch.position; moved = false; edgeDelta = 0f
-                        if (selected.isNotEmpty() || longPressArmed) {
-                            val idx = indexAt(ch.position.y, bounds())
-                            if (idx >= 0) { dragAnchor = idx; dragBase = selected }
-                        }
-                    }
+                    PointerEventType.Press -> { pid = ch.id.value; down = ch.position; moved = false }
                     PointerEventType.Move -> {
                         if (ch.id.value != pid) continue
                         if (!moved && (ch.position - down).getDistance() > touchSlop) moved = true
-                        if (moved && (dragAnchor >= 0 || longPressArmed)) {
-                            if (!dragActive) { dragActive = true; longPressArmed = false }
+                        if (drag.active && moved) {
                             val y = ch.position.y
-                            val idx = indexAt(y, bounds())
-                            if (idx >= 0) selectRange(idx)
-                            val h = size.height.toFloat()
-                            edgeDelta = when {
-                                y < 72f -> -14f
-                                y > h - 72f -> 14f
-                                else -> 0f
+                            lastDragY = y
+                            val topEnd = hotspotPx
+                            val bottomStart = size.height - hotspotPx
+                            autoScrollVelocity = when {
+                                y in 0f..topEnd -> -((topEnd - y) / 2f).toInt().coerceAtLeast(2)
+                                y in bottomStart..size.height.toFloat() -> ((y - bottomStart) / 2f).toInt().coerceAtLeast(2)
+                                else -> 0
                             }
+                            updateRangeAt(y, bounds())
                         }
                     }
-                    PointerEventType.Release -> {
-                        if (ch.id.value == pid) {
-                            dragAnchor = -1; dragActive = false; dragBase = emptySet(); longPressArmed = false
-                            edgeDelta = 0f; pid = -1
-                        }
-                    }
+                    PointerEventType.Release -> if (ch.id.value == pid) { stopDrag(); pid = -1 }
                     else -> {}
                 }
             }
@@ -399,36 +437,42 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
             if (grid) LazyVerticalGrid(GridCells.Adaptive(110.dp), state = gridState,
                 modifier = Modifier.fillMaxSize().dragSelectArea(gridState,
                     bounds = { gridState.layoutInfo.visibleItemsInfo.map { Triple(it.index, it.offset.y, it.offset.y + it.size.height) } }),
-                contentPadding = PaddingValues(12.dp, 8.dp, 12.dp, 96.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), userScrollEnabled = !dragActive) {
+                contentPadding = PaddingValues(12.dp, 8.dp, 12.dp, 96.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), userScrollEnabled = !drag.active) {
                 gridItemsIndexed(shown, key = { _, it -> it.path }) { idx, e ->
                     val sel = e.path in selected
                     Column(Modifier.clip(Shapes28).background(if (sel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer)
-                        .combinedClickable(onClick = { click(e) }, onLongClick = {
-                            dragAnchor = idx; dragBase = if (selected.isEmpty()) emptySet() else selected
-                            selected = dragBase + e.path; longPressArmed = true
-                        }).padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(Modifier.size(90.dp).clip(RoundedCornerShapeSmall), contentAlignment = Alignment.Center) { FileThumb(vm, d, e, 90) }
+                        .combinedClickable(enabled = !drag.active, onClick = { click(e) }, onLongClick = { activateDrag(idx) }).padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(Modifier.size(90.dp).clip(RoundedCornerShapeSmall), contentAlignment = Alignment.Center) {
+                            FileThumb(vm, d, e, 90)
+                            if (selected.isNotEmpty()) Icon(
+                                if (sel) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked, null,
+                                Modifier.align(Alignment.TopStart).padding(4.dp).size(22.dp),
+                                tint = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                            )
+                        }
                         Text(e.name, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
                     }
                 }
             } else LazyColumn(state = listState,
                 modifier = Modifier.fillMaxSize().dragSelectArea(listState,
                     bounds = { listState.layoutInfo.visibleItemsInfo.map { Triple(it.index, it.offset, it.offset + it.size) } }),
-                contentPadding = PaddingValues(bottom = 96.dp), userScrollEnabled = !dragActive) {
+                contentPadding = PaddingValues(bottom = 96.dp), userScrollEnabled = !drag.active) {
                 itemsIndexed(shown, key = { _, it -> it.path }) { idx, e ->
                     val sel = e.path in selected
                     Row(Modifier.fillMaxWidth().background(if (sel) MaterialTheme.colorScheme.primaryContainer else androidx.compose.ui.graphics.Color.Transparent)
-                        .combinedClickable(onClick = { click(e) }, onLongClick = {
-                            dragAnchor = idx; dragBase = if (selected.isEmpty()) emptySet() else selected
-                            selected = dragBase + e.path; longPressArmed = true
-                        }).padding(horizontal = 16.dp, vertical = 8.dp).heightIn(min = 56.dp),
+                        .combinedClickable(enabled = !drag.active, onClick = { click(e) }, onLongClick = { activateDrag(idx) })
+                        .padding(horizontal = 16.dp, vertical = 8.dp).heightIn(min = 56.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (selected.isNotEmpty()) Icon(
+                            if (sel) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked, null,
+                            Modifier.size(22.dp),
+                            tint = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                        )
                         Box(Modifier.size(44.dp).clip(RoundedCornerShapeSmall), contentAlignment = Alignment.Center) { FileThumb(vm, d, e, 44) }
                         Column(Modifier.weight(1f)) {
                             Text(e.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(if (e.isDir) tr("Folder") else "${fmtBytes(e.size)} · ${java.text.DateFormat.getDateInstance().format(java.util.Date(e.modified))}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        if (sel) Icon(Icons.Filled.CheckCircle, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
                     }
                 }
             }
@@ -525,6 +569,16 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
             },
             dismissButton = { TextButton({ dialog = null }) { Text(tr("Cancel")) } })
     }
+}
+
+/** Mutable state for the long-press drag-select gesture (mirrors DragSelectTouchListener). */
+private class DragSelect {
+    var active = false
+    var initialSelection = -1
+    var lastDraggedIndex = -1
+    var minReached = -1
+    var maxReached = -1
+    var base = emptySet<String>()
 }
 
 private val RoundedCornerShapeSmall = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)
