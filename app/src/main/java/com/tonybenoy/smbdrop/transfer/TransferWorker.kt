@@ -101,16 +101,17 @@ class TransferWorker(private val ctx: Context, params: WorkerParameters) : Corou
         if (cur.state == TState.PAUSED) return
         val attempts = cur.attempts + 1
         val retryable = err.retryable || isClosed(e)
-        if (retryable && attempts < 4) {
+        // Retryable errors (network drops, transient SMB sharing/timeout states) must keep retrying
+        // until they succeed or the user cancels — never silently give up on a 2000-file queue.
+        if (retryable) {
             dao.update(cur.copy(attempts = attempts, state = TState.WAITING, error = err.userMessage))
             app.pool.drop(item.destinationId)
-            // back-off: 30 s, 2 min, 10 min, then wait for a network change
-            val wait = listOf(30_000L, 120_000L, 600_000L)[attempts - 1]
+            val wait = listOf(5_000L, 15_000L, 60_000L, 300_000L)[minOf(attempts - 1, 3)]
             app.scope.launch { delay(wait); dao.wakeWaitingOne(item.id); Scheduler.kick(ctx) }
         } else {
             failed++
-            dao.update(cur.copy(attempts = attempts, state = if (retryable) TState.WAITING else TState.FAILED, error = err.userMessage))
-            if (app.prefs.get().notifyErrors && !retryable) notifyError(item, err)
+            dao.update(cur.copy(attempts = attempts, state = TState.FAILED, error = err.userMessage))
+            if (app.prefs.get().notifyErrors) notifyError(item, err)
         }
     }
 

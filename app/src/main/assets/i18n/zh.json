@@ -384,5 +384,6 @@
   "Ascending ↑": "升序 ↑",
   "Descending ↓": "降序 ↓",
   "Select all": "全选",
-  "Cancel selection": "取消选择"
+  "Cancel selection": "取消选择",
+  "Some files could not be restored and were kept in the trash": "部分文件未能恢复，已保留在回收站"
 }

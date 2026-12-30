@@ -347,10 +347,10 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
                 gate.withPermit {
                     val tp = "$trash/${e.name}"
                     var ok = false
-                    repeat(3) {
+                    repeat(5) {
                         if (ok) return@repeat
                         ok = runCatching { vm.app.pool.use(d) { it.rename(e.path, tp, e.isDir) } }.isSuccess
-                        if (!ok) vm.app.pool.drop(d.id)
+                        if (!ok) { vm.app.pool.drop(d.id); delay(200L * (it + 1)) }
                     }
                     if (ok) moved += Triple(e, tp, trash) else failed += e.name
                 }
@@ -362,17 +362,28 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
         val r = withTimeoutOrNull(5000) {
             snack.showSnackbar(msg, if (moved.isEmpty()) null else tr("Undo"), duration = SnackbarDuration.Indefinite)
         }
+        val undoFailed = java.util.Collections.synchronizedList(mutableListOf<String>())
         withContext(Dispatchers.IO) {
             if (r == SnackbarResult.ActionPerformed) {
                 val undoGate = Semaphore(4)
                 coroutineScope {
                     moved.map { (e, tp, _) -> launch(Dispatchers.IO) {
-                        undoGate.withPermit { runCatching { vm.app.pool.use(d) { it.rename(tp, e.path, e.isDir) } } }
+                        undoGate.withPermit {
+                            var ok = false
+                            repeat(5) {
+                                if (ok) return@repeat
+                                ok = runCatching { vm.app.pool.use(d) { it.rename(tp, e.path, e.isDir) } }.isSuccess
+                                if (!ok) { vm.app.pool.drop(d.id); delay(200L * (it + 1)) }
+                            }
+                            if (!ok) undoFailed += e.name
+                        }
                     } }.joinAll()
                 }
             }
-            runCatching { vm.app.pool.use(d) { it.delete(trash, true) } }
+            // Never destroy the trash folder while any file failed to restore.
+            if (undoFailed.isEmpty()) runCatching { vm.app.pool.use(d) { it.delete(trash, true) } }
         }
+        if (undoFailed.isNotEmpty()) snack.showSnackbar(tr("Some files could not be restored and were kept in the trash"))
         reload++
     }
 

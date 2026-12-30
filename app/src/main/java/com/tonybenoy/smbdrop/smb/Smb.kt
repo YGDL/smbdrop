@@ -42,8 +42,10 @@ fun Throwable.toSmbError(): SmbError {
     if (this is SMBApiException) {
         return when (statusCode) {
             0xC000006DL, 0xC000006AL, 0xC000006EL, 0xC0000071L, 0xC0000072L, 0xC0000234L -> SmbError.Auth()
-            0xC0000022L, 0xC0000043L -> SmbError.Permission()
-            0xC000007FL -> SmbError.DiskFull()
+            0xC0000022L -> SmbError.Permission()
+            // Transient server/share conditions: retry instead of failing permanently.
+            0xC0000043L, 0xC0000045L, 0xC00000B5L, 0xC00000C9L, 0xC00000D0L, 0xC000020CL -> SmbError.Network()
+            0xC0000044L, 0xC000007FL -> SmbError.DiskFull()
             0xC0000034L, 0xC000003AL, 0xC0000033L -> SmbError.Gone()
             0xC00000CCL -> SmbError.NoShare()
             else -> SmbError.Protocol("${statusCode.toString(16)}: ${message ?: "SMB error"}")

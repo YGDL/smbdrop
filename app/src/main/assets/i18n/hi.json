@@ -384,5 +384,6 @@
   "Ascending ↑": "आरोही ↑",
   "Descending ↓": "अवरोही ↓",
   "Select all": "सभी चुनें",
-  "Cancel selection": "चयन रद्द करें"
+  "Cancel selection": "चयन रद्द करें",
+  "Some files could not be restored and were kept in the trash": "कुछ फ़ाइलें पुनर्स्थापित नहीं हो सकीं और ट्रैश में रख दी गईं"
 }
