@@ -45,8 +45,11 @@ import com.tonybenoy.smbdrop.smb.RemoteEntry
 import com.tonybenoy.smbdrop.smb.toSmbError
 import com.tonybenoy.smbdrop.transfer.Enqueue
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -327,6 +330,51 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
             }
         }
     }
+    /** Bulk soft-delete: bounded concurrency + per-item retries so a large selection finishes in one action. */
+    suspend fun deleteSelected() {
+        val stamp = System.currentTimeMillis().toString()
+        val trash = "${com.tonybenoy.smbdrop.smb.TRASH}/$stamp"
+        val pick = selected.map { p ->
+            entries.firstOrNull { it.path == p } ?: RemoteEntry(p.substringAfterLast('/'), p, false, 0, 0)
+        }
+        runCatching { vm.app.pool.use(d) { it.mkdirs(trash) } }
+        val moved = java.util.Collections.synchronizedList(mutableListOf<Triple<RemoteEntry, String, String>>())
+        val failed = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val gate = Semaphore(4)
+        coroutineScope {
+            pick.map { e -> launch(Dispatchers.IO) {
+                gate.withPermit {
+                    val tp = "$trash/${e.name}"
+                    var ok = false
+                    repeat(3) {
+                        if (ok) return@repeat
+                        ok = runCatching { vm.app.pool.use(d) { it.rename(e.path, tp, e.isDir) } }.isSuccess
+                        if (!ok) vm.app.pool.drop(d.id)
+                    }
+                    if (ok) moved += Triple(e, tp, trash) else failed += e.name
+                }
+            } }.joinAll()
+        }
+        val msg = (if (moved.size == 1) trf("Deleted %1\$s", moved[0].first.name)
+        else trf("Deleted %1\$d items", moved.size)) +
+            (if (failed.isNotEmpty()) " · " + trf("%1\$d failed", failed.size) else "")
+        val r = withTimeoutOrNull(5000) {
+            snack.showSnackbar(msg, if (moved.isEmpty()) null else tr("Undo"), duration = SnackbarDuration.Indefinite)
+        }
+        withContext(Dispatchers.IO) {
+            if (r == SnackbarResult.ActionPerformed) {
+                val undoGate = Semaphore(4)
+                coroutineScope {
+                    moved.map { (e, tp, _) -> launch(Dispatchers.IO) {
+                        undoGate.withPermit { runCatching { vm.app.pool.use(d) { it.rename(tp, e.path, e.isDir) } } }
+                    } }.joinAll()
+                }
+            }
+            runCatching { vm.app.pool.use(d) { it.delete(trash, true) } }
+        }
+        reload++
+    }
+
     suspend fun offerUndo(msg: String, moved: List<Triple<String, String, Boolean>>) {
         val r = withTimeoutOrNull(6000) { snack.showSnackbar(msg, tr("Undo"), duration = SnackbarDuration.Indefinite) }
         if (r == SnackbarResult.ActionPerformed) {
@@ -530,40 +578,21 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
                 TextButton(enabled = which == "delete" || text.isNotBlank(), onClick = {
                     val what = which; dialog = null
                     scope.launch(Dispatchers.IO) {
-                        var renamed: Triple<String, String, Boolean>? = null
-                        try {
-                            vm.app.pool.use(d) { c ->
-                                when (what) {
-                                    "mkdir" -> c.mkdirs(listOf(path, Names.sanitize(text)).filter { it.isNotEmpty() }.joinToString("/"))
-                                    "rename" -> entries.firstOrNull { it.path == selected.first() }?.let { e -> val np = listOf(path, Names.sanitize(text)).filter { it.isNotEmpty() }.joinToString("/"); c.rename(e.path, np, e.isDir); renamed = Triple(e.path, np, e.isDir) }
-                                    "delete" -> {
-                                        // Soft delete: move to a hidden trash folder so the user can undo for 5 seconds.
-                                        val stamp = System.currentTimeMillis().toString()
-                                        val trash = "${com.tonybenoy.smbdrop.smb.TRASH}/$stamp"
-                                        c.mkdirs(trash)
-                                        val moved = selected.mapNotNull { p -> entries.firstOrNull { it.path == p } }.map { e ->
-                                            val tp = "$trash/${e.name}"; c.rename(e.path, tp, e.isDir); Triple(e, tp, trash)
-                                        }
-                                        scope.launch {
-                                            val r = withTimeoutOrNull(5000) {
-                                                snack.showSnackbar(moved.size.let { n -> if (n == 1) trf("Deleted %1\$s", moved[0].first.name) else trf("Deleted %1\$d items", n) }, tr("Undo"), duration = SnackbarDuration.Indefinite)
-                                            }
-                                            withContext(Dispatchers.IO) {
-                                                runCatching {
-                                                    vm.app.pool.use(d) { cc ->
-                                                        if (r == SnackbarResult.ActionPerformed) moved.forEach { (e, tp, _) -> cc.rename(tp, e.path, e.isDir) }
-                                                        cc.delete(trash, true)
-                                                    }
-                                                }
-                                            }
-                                            reload++
-                                        }
+                        if (what == "delete") {
+                            deleteSelected()
+                        } else {
+                            var renamed: Triple<String, String, Boolean>? = null
+                            try {
+                                vm.app.pool.use(d) { c ->
+                                    when (what) {
+                                        "mkdir" -> c.mkdirs(listOf(path, Names.sanitize(text)).filter { it.isNotEmpty() }.joinToString("/"))
+                                        "rename" -> entries.firstOrNull { it.path == selected.first() }?.let { e -> val np = listOf(path, Names.sanitize(text)).filter { it.isNotEmpty() }.joinToString("/"); c.rename(e.path, np, e.isDir); renamed = Triple(e.path, np, e.isDir) }
                                     }
                                 }
-                            }
-                        } catch (e: Exception) { error = tr(e.toSmbError().userMessage) }
+                            } catch (e: Exception) { error = tr(e.toSmbError().userMessage) }
+                            renamed?.let { r -> launch { offerUndo(tr("Renamed"), listOf(r)) } }
+                        }
                         selected = emptySet(); reload++
-                        renamed?.let { r -> launch { offerUndo(tr("Renamed"), listOf(r)) } }
                     }
                 }) { Text(if (which == "delete") tr("Delete") else tr("OK"), color = if (which == "delete") danger() else MaterialTheme.colorScheme.primary) }
             },

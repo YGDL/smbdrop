@@ -38,7 +38,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /** Maximum number of files accepted in a single share / upload. */
-private const val MAX_FILES_PER_UPLOAD = 500
+private const val MAX_FILES_PER_UPLOAD = 2000
 
 class ShareActivity : ComponentActivity() {
     private lateinit var app: App

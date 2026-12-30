@@ -20,7 +20,7 @@ import com.tonybenoy.smbdrop.transfer.Scheduler
 
 class BackupWorker(private val ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
     private val app = ctx.applicationContext as App
-    private val BATCH = 500
+    private val BATCH = 2000
 
     override suspend fun doWork(): Result {
         val settings = app.prefs.get()
