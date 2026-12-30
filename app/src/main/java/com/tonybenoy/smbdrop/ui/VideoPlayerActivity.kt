@@ -1,20 +1,47 @@
 package com.tonybenoy.smbdrop.ui
 
-import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
-import android.graphics.Color
+import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.os.Bundle
-import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
-import android.widget.FrameLayout
-import android.widget.LinearLayout
-import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
@@ -27,156 +54,98 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.extractor.DefaultExtractorsFactory
-import androidx.media3.ui.DefaultTimeBar
 import androidx.media3.ui.PlayerView
 import com.tonybenoy.smbdrop.App
+import com.tonybenoy.smbdrop.data.Destination
 import com.tonybenoy.smbdrop.stream.SmbDataSourceFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
-/** Media3/ExoPlayer video player streaming directly from SMB with disk cache and configurable buffering. */
+/** Media3/ExoPlayer video player with Jellyfin-style controls, SMB DataSource and disk cache. */
 @UnstableApi
-class VideoPlayerActivity : Activity() {
+class VideoPlayerActivity : ComponentActivity() {
     private val scope = CoroutineScope(Dispatchers.Main)
-    private var player: ExoPlayer? = null
-    private var view: PlayerView? = null
-    private var bufferBtn: TextView? = null
-    private var orientBtn: TextView? = null
-    private var destId: Long = -1L
-    private var path: String = ""
-    private var profile = 1   // 0 = fast start, 1 = balanced, 2 = large cache
+    private var playerState = mutableStateOf<ExoPlayer?>(null)
+    private var player: ExoPlayer?
+        get() = playerState.value
+        set(v) { playerState.value = v }
+    private var dest: Destination? = null
+    private var destId = -1L
+    private var path = ""
+    private var title = ""
+    private var profile = 1
+    private var orientationLocked = false
+    private var currentOrientation = Configuration.ORIENTATION_PORTRAIT
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         destId = intent.getLongExtra("dest_id", -1L)
         path = intent.getStringExtra("path") ?: ""
-        profile = getSharedPreferences("video_player", MODE_PRIVATE).getInt("buffer_profile", 1)
-        // Follow system orientation by default; the top-right button switches landscape/portrait explicitly.
+        title = intent.getStringExtra("title") ?: path.substringAfterLast('/')
+        val prefs = getSharedPreferences("video_player", MODE_PRIVATE)
+        profile = prefs.getInt("buffer_profile", 1)
+        currentOrientation = resources.configuration.orientation
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        window.setNavigationBarColor(Color.BLACK)
+        window.setNavigationBarColor(AndroidColor.BLACK)
         immersive()
 
-        val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
-        val pv = PlayerView(this).apply {
-            useController = true
-            setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
-            )
-        }
-        view = pv
-        root.addView(pv)
-        // Make the buffered (cached/preloaded) range clearly visible as a gray bar in the timeline.
-        pv.findViewById<DefaultTimeBar>(androidx.media3.ui.R.id.exo_progress)?.apply {
-            setBufferedColor(Color.argb(190, 200, 200, 200))
-            setPlayedColor(Color.WHITE)
-            setUnplayedColor(Color.argb(80, 255, 255, 255))
-        }
-        fun makeBtn(): TextView = TextView(this).apply {
-            setTextColor(Color.WHITE)
-            setTextSize(13f)
-            setBackgroundColor(0xAA000000.toInt())
-            setPadding(24, 12, 24, 12)
-        }
-        val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP or Gravity.END
-            ).apply { setMargins(0, 32, 32, 0) }
-        }
-        val btn = makeBtn().apply {
-            text = profileLabel(profile)
-            setOnClickListener {
-                profile = (profile + 1) % 3
-                getSharedPreferences("video_player", MODE_PRIVATE).edit().putInt("buffer_profile", profile).apply()
-                text = profileLabel(profile)
-                val pos = player?.currentPosition ?: 0L
-                val playing = player?.isPlaying == true
-                releasePlayer()
-                startPlayback(pos, playing)
-                Toast.makeText(this@VideoPlayerActivity, text, Toast.LENGTH_SHORT).show()
-            }
-        }
-        val ori = makeBtn().apply {
-            text = orientationLabel()
-            setOnClickListener {
-                val land = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-                requestedOrientation = if (land) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                                       else ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-            }
-        }
-        bufferBtn = btn
-        orientBtn = ori
-        bar.addView(btn)
-        bar.addView(ori)
-        root.addView(bar)
-        setContentView(root)
+        setContent { PlayerScreen() }
         if (destId < 0 || path.isEmpty()) { finish(); return }
-
         scope.launch {
-            val dest = withContext(Dispatchers.IO) {
+            val d = withContext(Dispatchers.IO) {
                 runCatching { (application as App).db.destinations().get(destId) }.getOrNull()
             }
-            if (dest == null) {
+            if (d == null) {
                 Toast.makeText(this@VideoPlayerActivity, "Server not found", Toast.LENGTH_LONG).show()
                 finish()
                 return@launch
             }
-            cachedDest = dest
-            startPlayback(0L, true)
+            dest = d
+            startPlayback(0L)
         }
     }
 
-    private fun orientationLabel() =
-        if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) "切换竖屏" else "切换横屏"
-
-    override fun onConfigurationChanged(newConfig: Configuration) {
-        super.onConfigurationChanged(newConfig)
-        orientBtn?.text = orientationLabel()
-        immersive()
-    }
-
     private fun profileLabel(p: Int) = when (p) {
-        0 -> "缓存：快速起播"
-        2 -> "缓存：大缓冲"
-        else -> "缓存：均衡"
+        0 -> "快速起播（12 MB / 30 秒）"
+        2 -> "大缓冲（128 MB / 5 分钟）"
+        else -> "均衡（48 MB / 2 分钟）"
     }
 
     private fun loadControl(): DefaultLoadControl {
-        val (minMs, maxMs, targetBytes) = when (profile) {
+        val (minMs, maxMs, bytes) = when (profile) {
             0 -> Triple(8_000, 30_000, 12 * 1024 * 1024)
             2 -> Triple(30_000, 300_000, 128 * 1024 * 1024)
             else -> Triple(15_000, 120_000, 48 * 1024 * 1024)
         }
         return DefaultLoadControl.Builder()
             .setBufferDurationsMs(minMs, maxMs, 1_000, 3_000)
-            .setTargetBufferBytes(targetBytes)
+            .setTargetBufferBytes(bytes)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
     }
 
-    private fun startPlayback(position: Long, play: Boolean) {
-        val dest = cachedDest ?: return
-        val cache = videoCache()
+    private fun startPlayback(position: Long) {
+        val d = dest ?: return
         val factory = CacheDataSource.Factory()
-            .setCache(cache)
-            .setUpstreamDataSourceFactory(SmbDataSourceFactory(dest, path))
+            .setCache(videoCache())
+            .setUpstreamDataSourceFactory(SmbDataSourceFactory(d, path))
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
-        // Extractor / renderer / track-selection settings follow Jellyfin's ExoPlayerBackend.kt.
         val extractors = DefaultExtractorsFactory().apply {
             setConstantBitrateSeekingEnabled(true)
             setConstantBitrateSeekingAlwaysEnabled(true)
         }
+        val msf = DefaultMediaSourceFactory(factory, extractors)
         val renderers = DefaultRenderersFactory(this).apply {
             setEnableDecoderFallback(true)
             setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
         }
-        val trackSelector = DefaultTrackSelector(this).apply {
+        val selector = DefaultTrackSelector(this).apply {
             setParameters(buildUponParameters().apply {
                 setAudioOffloadPreferences(
                     TrackSelectionParameters.AudioOffloadPreferences.DEFAULT.buildUpon()
@@ -186,18 +155,16 @@ class VideoPlayerActivity : Activity() {
                 setAllowInvalidateSelectionsOnRendererCapabilitiesChange(true)
             })
         }
-        val mediaSourceFactory = DefaultMediaSourceFactory(factory, extractors)
-        val source = mediaSourceFactory
-            .createMediaSource(MediaItem.fromUri(Uri.parse("smb://${dest.id}/" + Uri.encode(path))))
         val exo = ExoPlayer.Builder(this)
             .setLoadControl(loadControl())
             .setRenderersFactory(renderers)
-            .setTrackSelector(trackSelector)
-            .setMediaSourceFactory(mediaSourceFactory)
+            .setTrackSelector(selector)
+            .setMediaSourceFactory(msf)
             .build().apply {
-                setMediaSource(source)
+                setMediaSource(msf.createMediaSource(
+                    MediaItem.fromUri(Uri.parse("smb://${d.id}/" + Uri.encode(path)))))
                 seekTo(position)
-                playWhenReady = play
+                playWhenReady = true
                 addListener(object : Player.Listener {
                     override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                         android.util.Log.w("SmbVideo", "ExoPlayer error", error)
@@ -207,18 +174,25 @@ class VideoPlayerActivity : Activity() {
                 })
                 prepare()
             }
+        player?.let { old -> old.release() }
         player = exo
-        view?.player = exo
     }
 
-    private var cachedDest: com.tonybenoy.smbdrop.data.Destination? = null
-
-    private fun releasePlayer() {
-        player?.let { p ->
-            view?.player = null
-            p.release()
-        }
+    private fun applyBufferProfile() {
+        val p = player ?: return
+        val pos = p.currentPosition
+        val playing = p.isPlaying
+        getSharedPreferences("video_player", MODE_PRIVATE).edit().putInt("buffer_profile", profile).apply()
+        p.release()
         player = null
+        startPlayback(pos)
+    }
+
+    private fun toggleOrientation() {
+        if (orientationLocked) return
+        val land = currentOrientation == Configuration.ORIENTATION_LANDSCAPE
+        requestedOrientation = if (land) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                               else ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
     }
 
     private fun immersive() {
@@ -233,24 +207,303 @@ class VideoPlayerActivity : Activity() {
         if (hasFocus) immersive()
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        currentOrientation = newConfig.orientation
+        immersive()
+    }
+
     override fun onDestroy() {
-        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-        releasePlayer()
+        player?.release()
+        player = null
         scope.cancel()
         super.onDestroy()
     }
 
     companion object {
         @Volatile private var cache: SimpleCache? = null
-
-        @Synchronized fun videoCache(context: android.content.Context): SimpleCache {
-            return cache ?: SimpleCache(
+        @Synchronized fun videoCache(context: android.content.Context): SimpleCache =
+            cache ?: SimpleCache(
                 java.io.File(context.cacheDir, "video-cache"),
-                LeastRecentlyUsedCacheEvictor(2L shl 30),   // 2 GB LRU disk cache
+                LeastRecentlyUsedCacheEvictor(2L shl 30),
                 StandaloneDatabaseProvider(context)
             ).also { cache = it }
-        }
     }
 
     private fun videoCache() = videoCache(applicationContext)
+
+    @Composable
+    private fun PlayerScreen() {
+        val ctx = LocalContext.current
+        var controls by remember { mutableStateOf(true) }
+        var dialog by remember { mutableStateOf<String?>(null) }
+        var pos by remember { mutableLongStateOf(0L) }
+        var dur by remember { mutableLongStateOf(0L) }
+        var buf by remember { mutableLongStateOf(0L) }
+        var playing by remember { mutableStateOf(true) }
+        var speed by remember { mutableFloatStateOf(1f) }
+        var selectedAudio by remember { mutableIntStateOf(-1) }
+        var streamsText by remember { mutableStateOf("") }
+
+        LaunchedEffect(Unit) {
+            while (true) {
+                val p = player
+                if (p != null) {
+                    pos = p.currentPosition.coerceAtLeast(0L)
+                    dur = if (p.duration == C.TIME_UNSET) 0L else p.duration
+                    buf = p.bufferedPosition.coerceAtLeast(0L)
+                    playing = p.isPlaying
+                    speed = p.playbackParameters.speed
+                }
+                delay(250L)
+            }
+        }
+        LaunchedEffect(controls, dialog) {
+            if (controls && dialog == null) {
+                delay(5000L)
+                controls = false
+            }
+        }
+
+        Box(Modifier.fillMaxSize().background(Color.Black)
+            .pointerInput(Unit) { detectTapGestures { controls = !controls } }) {
+            AndroidView(
+                factory = { c -> PlayerView(c).apply { useController = false } },
+                update = { it.player = player },
+                modifier = Modifier.fillMaxSize()
+            )
+            if (controls) {
+                // Top bar: back + title, matching the reference player.
+                Row(
+                    Modifier.fillMaxWidth().background(Color(0xCC000000))
+                        .statusBarsPadding().padding(horizontal = 4.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton({ finish() }) {
+                        Icon(Icons.Rounded.ArrowBack, null, tint = Color.White, modifier = Modifier.size(26.dp))
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text(title, color = Color.White, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                // Center transport controls
+                Row(
+                    Modifier.align(Alignment.Center).fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton({ player?.seekTo((player?.currentPosition ?: 0L) - 10_000L) }) {
+                        Icon(Icons.Rounded.SkipPrevious, null, tint = Color.White, modifier = Modifier.size(36.dp))
+                    }
+                    Spacer(Modifier.width(36.dp))
+                    IconButton({ player?.let { if (it.isPlaying) it.pause() else it.play() } }) {
+                        Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null,
+                            tint = Color.White, modifier = Modifier.size(44.dp))
+                    }
+                    Spacer(Modifier.width(36.dp))
+                    IconButton({ player?.seekTo((player?.currentPosition ?: 0L) + 10_000L) }) {
+                        Icon(Icons.Rounded.SkipNext, null, tint = Color.White, modifier = Modifier.size(36.dp))
+                    }
+                }
+                // Bottom controls
+                Column(
+                    Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                        .background(Color(0xCC000000)).navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(fmtTime(pos), color = Color.White, fontSize = 14.sp)
+                        Spacer(Modifier.width(10.dp))
+                        BufferedSeekBar(
+                            position = pos, duration = dur, buffered = buf,
+                            onSeek = { ms -> player?.seekTo(ms) }, modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(fmtTime(dur), color = Color.White, fontSize = 14.sp)
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically) {
+                        RoundIcon(Icons.Rounded.Lock, "锁定方向") {
+                            orientationLocked = !orientationLocked
+                            if (orientationLocked) {
+                                requestedOrientation = when (currentOrientation) {
+                                    Configuration.ORIENTATION_LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                                    else -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                                }
+                            } else requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                            Toast.makeText(ctx, if (orientationLocked) "已锁定方向" else "已解锁方向", Toast.LENGTH_SHORT).show()
+                        }
+                        RoundIcon(Icons.Rounded.MusicNote, "音轨") {
+                            selectedAudio = -1
+                            dialog = "audio"
+                        }
+                        RoundIcon(Icons.Rounded.Speed, "倍速") { dialog = "speed" }
+                        RoundIcon(Icons.Rounded.Settings, "缓冲与解码") { dialog = "settings" }
+                        RoundIcon(Icons.Rounded.Info, "媒体信息") {
+                            streamsText = describeStreams(player)
+                            dialog = "info"
+                        }
+                        RoundIcon(
+                            if (currentOrientation == Configuration.ORIENTATION_LANDSCAPE)
+                                Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                            "切换横竖屏"
+                        ) { toggleOrientation() }
+                    }
+                }
+            }
+            when (dialog) {
+                "speed" -> ChoiceMenu(
+                    items = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f).map {
+                        "${it}x" to (kotlin.math.abs(speed - it) < 0.01f)
+                    },
+                    onPick = { idx, _ ->
+                        val s = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)[idx]
+                        player?.playbackParameters = PlaybackParameters(s)
+                        dialog = null
+                    }, onDismiss = { dialog = null }
+                )
+                "audio" -> {
+                    val groups = player?.currentTracks?.groups?.filter { it.type == C.TRACK_TYPE_AUDIO } ?: emptyList()
+                    val items = mutableListOf<Pair<String, Boolean>>()
+                    groups.forEach { g ->
+                        for (i in 0 until g.length) {
+                            val f = g.getTrackFormat(i)
+                            val lang = f.language ?: "und"
+                            val label = "${f.label ?: "AAC"} - $lang"
+                            items += label to (g.isTrackSelected(i))
+                        }
+                    }
+                    if (items.isEmpty()) items += "默认" to true
+                    ChoiceMenu(items, onPick = { idx, _ ->
+                        var n = 0
+                        for (g in groups) for (i in 0 until g.length) {
+                            if (n++ == idx) {
+                                player?.trackSelectionParameters = player!!.trackSelectionParameters
+                                    .buildUpon().setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i)).build()
+                            }
+                        }
+                        dialog = null
+                    }, onDismiss = { dialog = null })
+                }
+                "settings" -> ChoiceMenu(
+                    items = listOf(
+                        "缓冲：${profileLabel(0)}" to (profile == 0),
+                        "缓冲：${profileLabel(1)}" to (profile == 1),
+                        "缓冲：${profileLabel(2)}" to (profile == 2)
+                    ),
+                    onPick = { idx, _ ->
+                        if (idx in 0..2) { profile = idx; applyBufferProfile() }
+                        dialog = null
+                    }, onDismiss = { dialog = null }
+                )
+                "info" -> AlertDialog(
+                    onDismissRequest = { dialog = null },
+                    containerColor = Color(0xFF2E2E2E),
+                    title = { Text("媒体信息", color = Color.White) },
+                    text = { Text(streamsText, color = Color.White, fontSize = 14.sp, lineHeight = 22.sp) },
+                    confirmButton = { TextButton({ dialog = null }) { Text("关闭", color = Color(0xFF64B5F6)) } }
+                )
+            }
+        }
+    }
+
+    @Composable
+    private fun RoundIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
+        Box(
+            Modifier.size(44.dp).clip(CircleShape).clickable(onClick = onClick),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, label, tint = Color.White, modifier = Modifier.size(24.dp))
+        }
+    }
+
+    @Composable
+    private fun BufferedSeekBar(position: Long, duration: Long, buffered: Long, onSeek: (Long) -> Unit, modifier: Modifier) {
+        val ratio = duration.coerceAtLeast(1L).toFloat()
+        val playedF = (position / ratio).coerceIn(0f, 1f)
+        val bufferedF = (buffered / ratio).coerceIn(0f, 1f)
+        Box(modifier.height(32.dp)
+            .pointerInput(duration) {
+                detectTapGestures(onPress = { off ->
+                    val x = off.x.coerceIn(0f, size.width.toFloat())
+                    onSeek((x / size.width * duration).roundToInt().toLong())
+                })
+            }
+            .pointerInput(duration + 1L) {
+                detectHorizontalDragGestures { change, _ ->
+                    val x = change.position.x.coerceIn(0f, size.width.toFloat())
+                    onSeek((x / size.width * duration).roundToInt().toLong())
+                }
+            }, contentAlignment = Alignment.Center) {
+            Canvas(Modifier.fillMaxWidth().height(28.dp)) {
+                val y = size.height / 2
+                val o = Offset(0f, y)
+                drawLine(Color(0x66FFFFFF), o, Offset(size.width, y), strokeWidth = 4.dp.toPx())
+                drawLine(Color(0xCCBDBDBD), o, Offset(size.width * bufferedF, y), strokeWidth = 4.dp.toPx())
+                drawLine(Color(0xFF2196F3), o, Offset(size.width * playedF, y), strokeWidth = 4.dp.toPx())
+                drawCircle(Color(0xFF2196F3), radius = 7.dp.toPx(),
+                    center = Offset(size.width * playedF, y))
+            }
+        }
+    }
+
+    @Composable
+    private fun ChoiceMenu(items: List<Pair<String, Boolean>>, onPick: (Int, String) -> Unit, onDismiss: () -> Unit) {
+        Box(Modifier.fillMaxSize().background(Color(0x55000000)).clickable(onClick = onDismiss),
+            contentAlignment = Alignment.BottomCenter) {
+            Column(
+                Modifier.padding(bottom = 96.dp, start = 120.dp, end = 16.dp)
+                    .background(Color(0xFF2E2E2E), RoundedCornerShape(8.dp))
+                    .padding(vertical = 8.dp)
+            ) {
+                items.forEachIndexed { idx, (label, selected) ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable { onPick(idx, label) }
+                            .padding(horizontal = 20.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(label, color = Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                        Spacer(Modifier.width(16.dp))
+                        if (selected) {
+                            Box(Modifier.size(22.dp).clip(CircleShape)
+                                .background(Color(0xFF2196F3), RoundedCornerShape(50))
+                                .padding(5.dp).clip(CircleShape).background(Color(0xFF2E2E2E)))
+                        } else {
+                            Box(Modifier.size(22.dp).clip(CircleShape)
+                                .background(Color.Transparent, RoundedCornerShape(50))
+                                .border(2.dp, Color(0xFFAAAAAA), CircleShape))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun describeStreams(p: ExoPlayer?): String {
+        if (p == null) return "正在加载…"
+        val sb = StringBuilder()
+        sb.append("播放方式：DirectPlay\n\n")
+        p.currentTracks.groups.forEach { g ->
+            val kind = when (g.type) {
+                C.TRACK_TYPE_VIDEO -> "视频流"
+                C.TRACK_TYPE_AUDIO -> "音频流"
+                C.TRACK_TYPE_TEXT -> "字幕流"
+                else -> return@forEach
+            }
+            for (i in 0 until g.length) {
+                val f = g.getTrackFormat(i)
+                val bits = if (f.bitrate > 0) "%.2f Mbps".format(f.bitrate / 1_000_000.0) else "未知码率"
+                val codec = f.codecs ?: f.sampleMimeType ?: "未知编码"
+                val res = if (f.width > 0) "${f.height}p " else ""
+                sb.append("$kind：\n- $res$codec ($bits)")
+                if (i < g.length - 1) sb.append(" / ")
+                sb.append("\n\n")
+            }
+        }
+        return sb.toString().trimEnd()
+    }
+
+    private fun fmtTime(ms: Long): String {
+        val s = (ms / 1000L).coerceAtLeast(0L)
+        return "%02d:%02d".format(s / 3600L * 60 + (s % 3600L) / 60, s % 60)
+    }
 }
