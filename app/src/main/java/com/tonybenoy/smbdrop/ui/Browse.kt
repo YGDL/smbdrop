@@ -44,6 +44,7 @@ import com.tonybenoy.smbdrop.smb.RemoteEntry
 import com.tonybenoy.smbdrop.smb.toSmbError
 import com.tonybenoy.smbdrop.transfer.Enqueue
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -208,14 +209,16 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
         })
     val isFav = favs.any { it.destinationId == d.id && it.path == path }
 
-    // Android-style range selection: one gesture handler on the list maps pointer Y to the item under it,
-    // disables list scrolling while dragging and auto-scrolls near the edges.
+    // Android-style range selection: one gesture handler maps pointer Y to the visible item index.
+    // The gesture lambda stays alive across recompositions, so it must read the current list via rememberUpdatedState.
     val listState = rememberLazyListState()
     val gridState = rememberLazyGridState()
+    val shownState = rememberUpdatedState(shown)
     var dragAnchor by remember { mutableIntStateOf(-1) }
     var dragActive by remember { mutableStateOf(false) }
     var dragBase by remember { mutableStateOf(emptySet<String>()) }
     var longPressArmed by remember { mutableStateOf(false) }
+    var edgeDelta by remember { mutableFloatStateOf(0f) }
     val touchSlop = LocalViewConfiguration.current.touchSlop
     fun indexAt(y: Float, bounds: List<Triple<Int, Int, Int>>): Int {
         if (bounds.isEmpty()) return -1
@@ -228,11 +231,22 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
     }
     fun selectRange(to: Int) {
         if (dragAnchor < 0) return
-        val a = minOf(dragAnchor, to); val b = minOf(maxOf(dragAnchor, to), shown.size - 1)
-        if (b >= a) selected = dragBase + shown.subList(a, b + 1).map { it.path }
+        val list = shownState.value
+        if (list.isEmpty()) return
+        val a = minOf(dragAnchor, to).coerceIn(0, list.lastIndex)
+        val b = maxOf(dragAnchor, to).coerceIn(0, list.lastIndex)
+        selected = dragBase + list.subList(a, b + 1).map { it.path }
+    }
+    // A single controlled loop handles edge auto-scroll (one coroutine at a time, cancelled immediately on release).
+    LaunchedEffect(edgeDelta) {
+        if (edgeDelta == 0f) return@LaunchedEffect
+        while (true) {
+            if (grid) gridState.scrollBy(edgeDelta) else listState.scrollBy(edgeDelta)
+            delay(16)
+        }
     }
     fun Modifier.dragSelectArea(
-        state: Any, bounds: () -> List<Triple<Int, Int, Int>>, scrollBy: suspend (Float) -> Unit,
+        state: Any, bounds: () -> List<Triple<Int, Int, Int>>,
     ): Modifier = pointerInput(state, touchSlop) {
         var pid = -1L; var down = Offset.Zero; var moved = false
         awaitPointerEventScope {
@@ -242,7 +256,7 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
                     ?: ev.changes.firstOrNull { it.pressed } ?: continue
                 when (ev.type) {
                     PointerEventType.Press -> {
-                        pid = ch.id.value; down = ch.position; moved = false
+                        pid = ch.id.value; down = ch.position; moved = false; edgeDelta = 0f
                         if (selected.isNotEmpty() || longPressArmed) {
                             val idx = indexAt(ch.position.y, bounds())
                             if (idx >= 0) { dragAnchor = idx; dragBase = selected }
@@ -257,12 +271,17 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
                             val idx = indexAt(y, bounds())
                             if (idx >= 0) selectRange(idx)
                             val h = size.height.toFloat()
-                            if (y < 72f) scope.launch { scrollBy(-14f) } else if (y > h - 72f) scope.launch { scrollBy(14f) }
+                            edgeDelta = when {
+                                y < 72f -> -14f
+                                y > h - 72f -> 14f
+                                else -> 0f
+                            }
                         }
                     }
                     PointerEventType.Release -> {
                         if (ch.id.value == pid) {
-                            dragAnchor = -1; dragActive = false; dragBase = emptySet(); longPressArmed = false; pid = -1
+                            dragAnchor = -1; dragActive = false; dragBase = emptySet(); longPressArmed = false
+                            edgeDelta = 0f; pid = -1
                         }
                     }
                     else -> {}
@@ -379,8 +398,7 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
             }
             if (grid) LazyVerticalGrid(GridCells.Adaptive(110.dp), state = gridState,
                 modifier = Modifier.fillMaxSize().dragSelectArea(gridState,
-                    bounds = { gridState.layoutInfo.visibleItemsInfo.map { Triple(it.index, it.offset.y, it.offset.y + it.size.height) } },
-                    scrollBy = { gridState.scrollBy(it) }),
+                    bounds = { gridState.layoutInfo.visibleItemsInfo.map { Triple(it.index, it.offset.y, it.offset.y + it.size.height) } }),
                 contentPadding = PaddingValues(12.dp, 8.dp, 12.dp, 96.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), userScrollEnabled = !dragActive) {
                 gridItemsIndexed(shown, key = { _, it -> it.path }) { idx, e ->
                     val sel = e.path in selected
@@ -395,12 +413,11 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
                 }
             } else LazyColumn(state = listState,
                 modifier = Modifier.fillMaxSize().dragSelectArea(listState,
-                    bounds = { listState.layoutInfo.visibleItemsInfo.map { Triple(it.index, it.offset, it.offset + it.size) } },
-                    scrollBy = { listState.scrollBy(it) }),
+                    bounds = { listState.layoutInfo.visibleItemsInfo.map { Triple(it.index, it.offset, it.offset + it.size) } }),
                 contentPadding = PaddingValues(bottom = 96.dp), userScrollEnabled = !dragActive) {
                 itemsIndexed(shown, key = { _, it -> it.path }) { idx, e ->
                     val sel = e.path in selected
-                    Row(Modifier.animateItem().fillMaxWidth().background(if (sel) MaterialTheme.colorScheme.primaryContainer else androidx.compose.ui.graphics.Color.Transparent)
+                    Row(Modifier.fillMaxWidth().background(if (sel) MaterialTheme.colorScheme.primaryContainer else androidx.compose.ui.graphics.Color.Transparent)
                         .combinedClickable(onClick = { click(e) }, onLongClick = {
                             dragAnchor = idx; dragBase = if (selected.isEmpty()) emptySet() else selected
                             selected = dragBase + e.path; longPressArmed = true
