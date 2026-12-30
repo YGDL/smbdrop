@@ -385,5 +385,6 @@
   "Descending ↓": "Absteigend ↓",
   "Select all": "Alle auswählen",
   "Cancel selection": "Auswahl aufheben",
-  "Some files could not be restored and were kept in the trash": "Einige Dateien konnten nicht wiederhergestellt werden und wurden im Papierkorb behalten"
+  "Some files could not be restored and were kept in the trash": "Einige Dateien konnten nicht wiederhergestellt werden und wurden im Papierkorb behalten",
+  "Details": "Details"
 }

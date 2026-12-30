@@ -385,5 +385,6 @@
   "Descending ↓": "Descendente ↓",
   "Select all": "Seleccionar todo",
   "Cancel selection": "Cancelar selección",
-  "Some files could not be restored and were kept in the trash": "Algunos archivos no se pudieron restaurar y se conservaron en la papelera"
+  "Some files could not be restored and were kept in the trash": "Algunos archivos no se pudieron restaurar y se conservaron en la papelera",
+  "Details": "Detalles"
 }

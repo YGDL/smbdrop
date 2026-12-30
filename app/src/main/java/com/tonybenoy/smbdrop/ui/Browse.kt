@@ -95,6 +95,7 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
     var selected by remember { mutableStateOf(setOf<String>()) }
     LaunchedEffect(vm.browseDestId, vm.browsePath) { selected = emptySet() }   // a selection belongs to the folder it was made in
     var dialog by remember { mutableStateOf<String?>(null) }   // mkdir | rename | delete | move
+    var infoEntry by remember { mutableStateOf<RemoteEntry?>(null) }
     var text by remember { mutableStateOf("") }
     var reload by remember { mutableIntStateOf(0) }
     LaunchedEffect(openCount) { if (openCount < lastOpen) reload++; lastOpen = openCount }   // a transfer finished: show the new file
@@ -348,16 +349,16 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
                 gate.withPermit {
                     val tp = "$trash/${e.name}"
                     var ok = false
-                    repeat(5) {
+                    repeat(8) {
                         if (ok) return@repeat
                         ok = runCatching { vm.app.pool.use(d) { it.rename(e.path, tp, e.isDir) } }.isSuccess
-                        if (!ok) { vm.app.pool.drop(d.id); delay(200L * (it + 1)) }
+                        if (!ok) { vm.app.pool.drop(d.id); delay(minOf(200L * (1 shl it), 5000L)) }
                     }
                     if (ok) moved += e else failed += e.name
                 }
             } }.joinAll()
         }
-        reload++   // refresh immediately, without waiting for the 5 s undo window
+        // Keep the old list until the 5 s undo window ends (or undo finishes), then reload once.
         val msg = (if (moved.size == 1) trf("Deleted %1\$s", moved[0].name)
         else trf("Deleted %1\$d items", moved.size)) +
             (if (failed.isNotEmpty()) " · " + trf("%1\$d failed", failed.size) else "")
@@ -371,10 +372,10 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
                     moved.map { e -> launch(Dispatchers.IO) {
                         gate.withPermit {
                             var ok = false
-                            repeat(5) {
+                            repeat(8) {
                                 if (ok) return@repeat
                                 ok = runCatching { vm.app.pool.use(d) { it.rename("$trash/${e.name}", e.path, e.isDir) } }.isSuccess
-                                if (!ok) { vm.app.pool.drop(d.id); delay(200L * (it + 1)) }
+                                if (!ok) { vm.app.pool.drop(d.id); delay(minOf(200L * (1 shl it), 5000L)) }
                             }
                             if (!ok) undoFailed += e.name
                         }
@@ -386,7 +387,10 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
                 if (r != SnackbarResult.ActionPerformed) coroutineScope {
                     moved.map { e -> launch(Dispatchers.IO) {
                         gate.withPermit {
-                            runCatching { vm.app.pool.use(d) { it.delete("$trash/${e.name}", e.isDir) } }
+                            repeat(3) {
+                                if (runCatching { vm.app.pool.use(d) { it.delete("$trash/${e.name}", e.isDir) } }.isSuccess) return@repeat
+                                vm.app.pool.drop(d.id); delay(300L * (it + 1))
+                            }
                         }
                     } }.joinAll()
                 }
@@ -486,11 +490,23 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
             fun click(e: RemoteEntry) {
                 if (selected.isNotEmpty()) { selected = if (e.path in selected) selected - e.path else selected + e.path; return }
                 if (e.isDir) { path = e.path; query = ""; searching = false } else {
-                    val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(Names.ext(e.name)) ?: "*/*"
+                    val ext = Names.ext(e.name)
+                    val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"
+                    val isVideo = mime.startsWith("video/") || ext in setOf("mp4", "mkv", "mov", "avi", "webm", "m4v", "3gp", "ts")
+                    // Videos open immediately via the streaming/seekable DocumentsProvider URI so the player
+                    // appears at once and fetches from the server while watching (no full pre-download).
+                    if (isVideo) {
+                        val streamUri = docUri(d, e.path)
+                        val view = Intent(Intent.ACTION_VIEW).setDataAndType(streamUri, mime)
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        view.clipData = android.content.ClipData.newRawUri("", streamUri)
+                        try { ctx.startActivity(view) } catch (ex: Exception) { scope.launch { snack.showSnackbar(tr("No app can open this file")) } }
+                        return
+                    }
                     scope.launch {
-                        // Many viewers (e.g. gallery apps) can't open a document-provider URI and silently show their home screen.
-                        // Small files are cached and shared through a plain FileProvider URI; big ones stream through the provider.
-                        val uri = try {
+                        // Some gallery apps can't open a document-provider URI; small non-video files are
+                        // cached and shared via FileProvider, big ones stream through the provider.
+                        val cached = try {
                             if (e.size in 0..(100L shl 20)) withContext(Dispatchers.IO) {
                                 val f = java.io.File(ctx.cacheDir, "open/${d.id}/${e.name}").also { it.parentFile?.mkdirs() }
                                 if (!f.exists() || f.length() != e.size) vm.app.pool.use(d) { c -> c.openRead(e.path).use { r -> f.outputStream().use { o -> val buf = ByteArray(1 shl 20); var pos = 0L; while (pos < e.size) { val n = r.read(buf, pos, 0, minOf(buf.size.toLong(), e.size - pos).toInt()); if (n <= 0) break; o.write(buf, 0, n); pos += n } } } }
@@ -498,8 +514,8 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
                             } else docUri(d, e.path)
                         } catch (ex: Exception) { snack.showSnackbar(tr(ex.toSmbError().userMessage)); return@launch }
                         // Plain VIEW: the user's default app wins; Android shows its own picker only when none is set.
-                        val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        view.clipData = android.content.ClipData.newRawUri("", uri)
+                        val view = Intent(Intent.ACTION_VIEW).setDataAndType(cached, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        view.clipData = android.content.ClipData.newRawUri("", cached)
                         try { ctx.startActivity(view) } catch (ex: Exception) { snack.showSnackbar(tr("No app can open this file")) }
                     }
                 }
@@ -562,6 +578,7 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
                 Box {
                     IconButton({ moreMenu = true }) { Icon(Icons.Filled.MoreVert, tr("More")) }
                     DropdownMenu(moreMenu, { moreMenu = false }) {
+                        if (selected.size == 1) DropdownMenuItem({ Text(tr("Details")) }, { moreMenu = false; infoEntry = entries.firstOrNull { it.path == selected.first() } })
                         if (selected.size == 1) DropdownMenuItem({ Text(tr("Rename")) }, { moreMenu = false; text = entries.first { it.path == selected.first() }.name; dialog = "rename" })
                         DropdownMenuItem({ Text(tr("Move")) }, { moreMenu = false; movePick = true })
                         DropdownMenuItem({ Text(tr("Copy to…")) }, { moreMenu = false; copyStep = "dest" })
@@ -619,6 +636,27 @@ fun BrowseScreen(vm: AppVm, openQueue: () -> Unit, openSettings: () -> Unit) {
                 }) { Text(if (which == "delete") tr("Delete") else tr("OK"), color = if (which == "delete") danger() else MaterialTheme.colorScheme.primary) }
             },
             dismissButton = { TextButton({ dialog = null }) { Text(tr("Cancel")) } })
+    }
+    infoEntry?.let { e ->
+        AlertDialog(onDismissRequest = { infoEntry = null },
+            title = { Text(tr("Details")) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    @Composable fun Row(label: String, value: String) {
+                        Column {
+                            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(value, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                    Row(tr("Name"), e.name)
+                    Row(tr("Folder"), e.path.substringBeforeLast('/', "").ifEmpty { "/" })
+                    Row(tr("Size"), if (e.isDir) tr("Folder") else fmtBytes(e.size))
+                    Row(tr("Date"), java.text.DateFormat.getDateTimeInstance().format(java.util.Date(e.modified)))
+                    Row(tr("Servers"), "${d.nickname} (${d.host}/${d.share})")
+                    if (!e.isDir) Row(tr("File type"), Names.ext(e.name).uppercase())
+                }
+            },
+            confirmButton = { TextButton({ infoEntry = null }) { Text(tr("Close")) } })
     }
 }
 
